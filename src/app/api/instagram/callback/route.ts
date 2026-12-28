@@ -11,6 +11,7 @@ import { getMetaSettings } from '@/lib/settings';
 import { createServiceClient } from '@/lib/supabase/service';
 import {
   verifyOAuthState,
+  InstagramExchangeError,
   instagramRedirectUri,
   exchangeCodeForToken,
   exchangeForLongLivedToken,
@@ -57,7 +58,7 @@ export async function GET(request: Request): Promise<Response> {
     return settingsRedirect('instagram_error=state_mismatch');
   }
 
-  const settings = await getMetaSettings();
+  const settings = await getMetaSettings(true);
   if (!settings) {
     return settingsRedirect('instagram_error=setup_required');
   }
@@ -122,6 +123,8 @@ export async function GET(request: Request): Promise<Response> {
     logger.info({ userId, username: profile.username }, 'Instagram account connected');
     return settingsRedirect('instagram_connected=true');
   } catch (err) {
+    if (err instanceof InstagramExchangeError) stage = err.category;
+    else if (stage === 'code_exchange') stage = 'login_unavailable';
     const status = err instanceof Error ? /HTTP (\d{3})/.exec(err.message)?.[1] : undefined;
     logger.error({ stage, status }, 'Instagram connection failed');
     debugLog('oauth', 'error', 'oauth_failed', 'error',

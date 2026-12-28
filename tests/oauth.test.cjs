@@ -76,3 +76,41 @@ test('reconnection cannot reassign an account to another owner',async()=>{
   assert.equal((await a.complete((await a.start()).searchParams.get('state'))).search,'?instagram_error=account_already_connected');
   assert.equal(a.writes.length,0);
 });
+test('exchange errors retain only safe, actionable categories',()=>{
+  const {exchangeCategory:category}=setup().oauth;
+  assert.equal(category({error_message:'Please make sure your redirect_uri is identical'},400),'redirect_rejected');
+  assert.equal(category({error:{message:'invalid client_secret'}},400),'app_credentials');
+  assert.equal(category({error_message:'code has already been used'},400),'code_expired');
+  assert.equal(category({error_description:'sensitive detail'},400),'code_exchange');
+  assert.equal(category(null,429),'login_limited');
+  assert.equal(category('oops',502),'login_unavailable');
+});
+test('same-app secret updates preserve webhook credentials and identical inputs do not write',async()=>{
+  const saved=[],out={};
+  const ig='a'.repeat(32),fb='b'.repeat(32),next='c'.repeat(32);
+  let failed=false;
+  const db={from(){return this},select(){return this},eq(){return this},maybeSingle(){return {
+    error:failed,data:{meta_app_id:'123456',webhook_verify_token:'fixture',meta_fb_app_secret_encrypted:'enc'}
+  }}};
+  const mocks={
+    zod:require('zod'),
+    '@/lib/auth':{getAuthenticatedUser:async()=>({id:'me'})},
+    '@/lib/env':{getEnv:()=>({}),getAppUrl:()=>origin},
+    '@/lib/supabase/service':{createServiceClient:()=>db},
+    '@/lib/crypto':{safeCompare:(a,b)=>a===b},
+    '@/lib/settings':{getMetaSettings:async fresh=>{assert.equal(fresh,true);return {metaAppSecret:ig,metaFbAppSecret:fb}},saveMetaSettings:async input=>saved.push(input)}
+  };
+  const source=fs.readFileSync('src/app/api/setup/route.ts','utf8');
+  new Function('exports','require',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(out,k=>mocks[k]);
+  const post=metaAppSecret=>out.POST(new Request(origin+'/api/setup',{method:'POST',body:JSON.stringify({metaAppId:'123456',metaAppSecret})}));
+  assert.equal((await (await post(ig)).json()).unchanged,true);
+  assert.equal((await post(fb)).status,400);
+  assert.equal(saved.length,0);
+  const result=await post(next);
+  assert.equal(result.status,200);
+  assert.ok(!(await result.text()).includes(next));
+  assert.deepEqual(saved,[{metaAppId:'123456',metaAppSecret:next,metaFbAppSecret:fb,webhookVerifyToken:'fixture'}]);
+  failed=true;
+  assert.equal((await post(next)).status,503);
+  assert.equal(saved.length,1);
+});

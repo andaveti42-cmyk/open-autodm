@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
 import { getMetaSettings, saveMetaSettings } from '@/lib/settings';
-import { randomToken } from '@/lib/crypto';
+import { randomToken, safeCompare } from '@/lib/crypto';
 import { getAppUrl, getEnv } from '@/lib/env';
 
 export const runtime = 'nodejs';
@@ -102,24 +102,36 @@ export async function POST(request: Request): Promise<Response> {
     // Preserve the existing verify token if one was generated before -
     // regenerating it would silently break the webhook registered in Meta.
     const db = createServiceClient();
-    const { data: existing } = await db
+    const { data: existing, error: readError } = await db
       .from('app_settings')
-      .select('webhook_verify_token')
+      .select('webhook_verify_token, meta_app_id, meta_fb_app_secret_encrypted')
       .eq('id', 1)
       .maybeSingle();
 
+    if (readError) return Response.json({ error: 'Could not read existing configuration. No changes saved.' }, { status: 503 });
+    const sameApp = existing?.meta_app_id === parsed.data.metaAppId;
+    const current = sameApp ? await getMetaSettings(true) : null;
+    if (sameApp && !current && existing?.meta_fb_app_secret_encrypted && !parsed.data.metaFbAppSecret) {
+      return Response.json({ error: 'Cannot preserve existing Facebook credentials. No changes saved.' }, { status: 409 });
+    }
+    const fb = parsed.data.metaFbAppSecret || (sameApp ? current?.metaFbAppSecret : null) || null;
+    if (fb && safeCompare(fb, parsed.data.metaAppSecret)) {
+      return Response.json({ error: 'Use the Instagram app secret from Instagram API setup. The Facebook secret belongs in the optional field.' }, { status: 400 });
+    }
+    const unchanged = !!current && safeCompare(current.metaAppSecret, parsed.data.metaAppSecret) && fb === current.metaFbAppSecret;
     const verifyToken = (existing?.webhook_verify_token as string | null) ?? randomToken(16);
 
-    await saveMetaSettings({
+    if (!unchanged) await saveMetaSettings({
       metaAppId: parsed.data.metaAppId,
       metaAppSecret: parsed.data.metaAppSecret,
-      metaFbAppSecret: parsed.data.metaFbAppSecret ?? null,
+      metaFbAppSecret: fb,
       webhookVerifyToken: verifyToken,
     });
 
     const appUrl = getAppUrl(request);
     return Response.json({
       success: true,
+      unchanged,
       webhookVerifyToken: verifyToken,
       webhookUrl: `${appUrl}/api/webhook`,
       oauthRedirectUri: `${appUrl}/api/instagram/callback`,
@@ -137,6 +149,6 @@ export async function POST(request: Request): Promise<Response> {
         { status: 500 }
       );
     }
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: 'Could not save credentials.' }, { status: 500 });
   }
 }

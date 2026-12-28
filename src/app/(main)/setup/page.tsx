@@ -99,17 +99,20 @@ export default function SetupPage() {
     const [fbAppSecret, setFbAppSecret] = useState("");
     const [saveError, setSaveError] = useState<string | null>(null);
     const [justSaved, setJustSaved] = useState(false);
+    const [matched, setMatched] = useState(false);
+    const selectedAppId = appId.trim() || setup?.metaAppId || "";
 
     const handleSave = () => {
+        setJustSaved(false);
         setSaveError(null);
         saveMutation.mutate(
             {
-                metaAppId: appId.trim(),
+                metaAppId: selectedAppId,
                 metaAppSecret: appSecret.trim(),
                 ...(fbAppSecret.trim() ? { metaFbAppSecret: fbAppSecret.trim() } : {}),
             },
             {
-                onSuccess: () => { setJustSaved(true); setAppSecret(""); setFbAppSecret(""); },
+                onSuccess: result => { setMatched(result.unchanged); setJustSaved(true); setAppSecret(""); setFbAppSecret(""); saveMutation.reset(); },
                 onError: (err) => setSaveError(err.message),
             }
         );
@@ -151,7 +154,7 @@ export default function SetupPage() {
                     <>Go to <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener noreferrer" className="text-primary font-medium underline underline-offset-2">developers.facebook.com/apps</a> and click <b>Create App</b>.</>,
                     <>Use case <b>Other</b> → app type <b>Business</b>.</>,
                     <>In the app dashboard: <b>Instagram → Set up</b> (adds &ldquo;Instagram API with Instagram Login&rdquo;).</>,
-                    <>Go to <b>Instagram → API setup with Instagram login → 3. Set up Instagram business login</b> and copy the <b>Instagram app ID</b> and <b>Instagram app secret</b> shown there. Not the pair under App settings → Basic - those belong to the parent Meta app and Instagram login rejects them with &ldquo;Invalid platform app&rdquo;.</>,
+                    <>Go to <b>Instagram → API setup with Instagram login → Instagram app credentials</b> and copy the <b>Instagram app ID</b> and <b>Instagram app secret</b> shown there. Not the pair under App settings → Basic - those belong to the parent Meta app and Instagram login rejects them with &ldquo;Invalid platform app&rdquo;.</>,
                     <>Your Instagram must be a <b>Business or Creator</b> account (switch in the app: Settings → Account type).</>,
                 ]} />
                 <div className="mt-4 flex items-start gap-2 text-[12px] text-muted-foreground bg-muted/50 rounded-lg px-3 py-2.5">
@@ -169,7 +172,7 @@ export default function SetupPage() {
                 {configured && (
                     <div className="mb-4 flex items-center gap-2 text-[12px] font-medium text-secondary bg-secondary/10 rounded-lg px-3 py-2.5">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Saved for app <code className="font-mono font-semibold">{setup?.metaAppId}</code>. Re-enter below only to change them.</span>
+                        <span>Leave the ID blank to keep app <code className="font-mono font-semibold">{setup?.metaAppId}</code>. Paste the Instagram secret below to compare and save.</span>
                     </div>
                 )}
                 <div className="space-y-3">
@@ -201,7 +204,7 @@ export default function SetupPage() {
                             type="password"
                             value={fbAppSecret}
                             onChange={(e) => setFbAppSecret(e.target.value)}
-                            placeholder="Only if webhook signature checks fail"
+                            placeholder="Leave blank to keep the existing secret for this app"
                             className={inputCls}
                         />
                         <p className="text-[11px] text-muted-foreground mt-1">
@@ -210,10 +213,10 @@ export default function SetupPage() {
                         </p>
                     </div>
                     {saveError && <p className="text-[12px] text-destructive font-medium">{saveError}</p>}
-                    {justSaved && <p className="text-[12px] text-secondary font-medium">Saved. Continue with Step 3.</p>}
+                    {justSaved && <p className="text-[12px] text-secondary font-medium">{matched ? "Already matched the saved credentials. Nothing changed." : "Credentials saved. Start a fresh connection in Settings."}</p>}
                     <button
                         onClick={handleSave}
-                        disabled={saveMutation.isPending || !appId.trim() || !appSecret.trim()}
+                        disabled={saveMutation.isPending || !selectedAppId || !appSecret.trim()}
                         className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-foreground text-background text-[13px] font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
                         {saveMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}

@@ -15,7 +15,7 @@ export async function GET(request: Request): Promise<Response> {
   const user = await getAuthenticatedUser(request);
   if (!user) return unauthorized();
 
-  const settings = await getMetaSettings();
+  const settings = await getMetaSettings(true);
   if (!settings) {
     return Response.json(
       { error: 'setup_required', message: 'Complete the Setup Wizard (Meta App ID + Secret) before connecting Instagram.' },

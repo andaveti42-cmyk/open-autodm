@@ -77,6 +77,26 @@ export function buildOAuthUrl(appId: string, redirectUri: string, state: string)
   return `${IG_OAUTH_URL}?${params.toString()}`;
 }
 
+// Only emit allowlisted categories. Never forward the provider response or login code.
+export class InstagramExchangeError extends Error {
+  constructor(readonly category: string, status: number) {
+    super('Instagram token exchange failed (HTTP ' + status + ')');
+  }
+}
+
+export function exchangeCategory(body: unknown, status: number): string {
+  if (status === 429) return 'login_limited';
+  if (status >= 500) return 'login_unavailable';
+  if (!body || typeof body !== 'object') return 'code_exchange';
+  const reply = body as {error_message?: unknown; error?: {message?: unknown}; error_description?: unknown};
+  const message = reply.error_message ?? reply.error?.message ?? reply.error_description;
+  if (typeof message !== 'string') return 'code_exchange';
+  if (/already (?:been )?used|expired|has been redeemed/i.test(message)) return 'code_expired';
+  if (/client.secret|app.secret|invalid client|invalid platform app/i.test(message)) return 'app_credentials';
+  if (/redirect.uri|redirect url/i.test(message)) return 'redirect_rejected';
+  return 'code_exchange';
+}
+
 export async function exchangeCodeForToken(
   code: string,
   appId: string,
@@ -91,9 +111,10 @@ export async function exchangeCodeForToken(
   form.append('redirect_uri', redirectUri);
   form.append('code', code);
 
-  const res = await fetch(IG_TOKEN_URL, { method: 'POST', body: form });
+  const res = await fetch(IG_TOKEN_URL, { method: 'POST', body: form, redirect: 'error', cache: 'no-store' });
   if (!res.ok) {
-    throw new Error('Instagram token exchange failed (HTTP ' + res.status + ')');
+    const category = exchangeCategory(await res.json().catch(() => null), res.status);
+    throw new InstagramExchangeError(category, res.status);
   }
   return (await res.json()) as IgShortLivedTokenResponse;
 }

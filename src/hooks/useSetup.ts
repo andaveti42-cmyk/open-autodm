@@ -24,8 +24,9 @@ export function useSetupStatus() {
 export function useSaveSetup() {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (payload: { metaAppId: string; metaAppSecret: string; metaFbAppSecret?: string }) =>
-      apiClient<{ success: boolean; webhookVerifyToken: string; webhookUrl: string; oauthRedirectUri: string }>('/setup', {
+      apiClient<{ success: boolean; unchanged: boolean; webhookVerifyToken: string; webhookUrl: string; oauthRedirectUri: string }>('/setup', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

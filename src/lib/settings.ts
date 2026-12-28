@@ -38,8 +38,8 @@ const CACHE_TTL_MS = 60_000;
 let cache: { value: MetaSettings | null; at: number } | null = null;
 
 /** Returns decrypted Meta settings, or null if setup has not been completed. */
-export async function getMetaSettings(): Promise<MetaSettings | null> {
-  if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.value;
+export async function getMetaSettings(fresh = false): Promise<MetaSettings | null> {
+  if (!fresh && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.value;
 
   const db = createServiceClient();
   const { data, error } = await db
