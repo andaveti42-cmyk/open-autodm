@@ -13,9 +13,16 @@ export function validCommentLink(value?: string) {
   } catch { return false; }
 }
 
+export const PUBLIC_REPLIES = [
+  "Just sent you a DM! Check your inbox 📩",
+  "Check your DMs! 💌",
+  "I’ve sent you a private message! 😊",
+  "Just sent it! Check your message requests too 📬",
+] as const;
+
 export function validPublicReply(text: string) {
   return text.length <= 120 && !!text.trim() &&
-    /^[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d !?,։՜՛՞՝]+$/u.test(text);
+    /^[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d !?,’'։՜՛՞՝]+$/u.test(text);
 }
 
 type Reply = {type:string; content:string; buttonLink?:string; cardTitle?:string;

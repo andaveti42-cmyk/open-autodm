@@ -1,4 +1,5 @@
 "use client";
+import { PUBLIC_REPLIES, validPublicReply } from "@/lib/automation/commentLink";
 import { EVENT_TITLES } from '../constants';
 import { motion, AnimatePresence } from "framer-motion";
 import { useState } from "react";
@@ -497,15 +498,15 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                     <section className="space-y-2 text-sm">
                         <label htmlFor="public-reply">Public reply after DM · optional</label>
                         <div className="flex flex-wrap gap-2">
-                            {["", "❤️", "👍", "Ուղարկեցի անձնական նամակով 📩"].map(reply =>
+                            {["", "❤️", "👍", ...PUBLIC_REPLIES].map(reply =>
                                 <button type="button" key={reply} aria-pressed={(data.publicReply ?? "") === reply}
-                                    className="rounded-lg border px-3 py-2 aria-pressed:bg-muted"
+                                    className="rounded-lg border px-3 py-2 text-left aria-pressed:bg-foreground aria-pressed:text-background"
                                     onClick={() => onUpdate({publicReply:reply})}>{reply || "No reply"}</button>)}
                         </div>
                         <input id="public-reply" className="block w-full rounded-lg border bg-background p-3"
                             placeholder="Custom reply without links" maxLength={120} value={data.publicReply ?? ""}
                             onChange={e => onUpdate({publicReply:e.target.value})} />
-                        <p className="text-xs text-muted-foreground">Only this text will be public. Links stay in Direct.</p>
+                        <p className="text-xs text-muted-foreground">Choose one reply or write your own. It appears under the comment after Instagram accepts the DM. Links stay private.</p>
                     </section>
                     </>
                 ) : <>
@@ -725,8 +726,8 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                             postThumbnailUrl={data.postThumbnailUrl}
                             previewComments={previewKeywords}
                             anyMode={isAnyMode}
-                            repliesSaved={false}
-                            customReplies={[]}
+                            repliesSaved={isAnyMode && validPublicReply(data.publicReply?.trim() ?? "")}
+                            customReplies={data.publicReply?.trim() ? [data.publicReply.trim()] : []}
                             creatorProfilePicUrl={creatorProfilePicUrl}
                         />
                     )}

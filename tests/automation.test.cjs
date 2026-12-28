@@ -1054,3 +1054,9 @@ test('Any comment allows cards after a tap and immediate text without a tap',()=
   assert.equal(validate(false,'',null,false,[{type:'text',content:'Hi'}]),null);
   assert.equal(validate(true,'Hello',null,false,[]),null);
 });
+
+test('English public reply presets and contractions pass without allowing URLs',()=>{
+  const {PUBLIC_REPLIES,validPublicReply}=sourceLoader()('@/lib/automation/commentLink');
+  for(const text of [...PUBLIC_REPLIES,"I've sent you a DM!"]) assert.ok(validPublicReply(text),text);
+  for(const text of ['Check https://example.org','example.com','@account']) assert.equal(validPublicReply(text),false);
+});
