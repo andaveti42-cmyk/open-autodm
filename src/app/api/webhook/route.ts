@@ -1,25 +1,9 @@
-/**
- * Meta webhook endpoint.
- *
- * GET  → subscription verification challenge (Meta portal setup)
- * POST → live events (comments, DMs, postbacks)
- *
- * Non-negotiable contract with Meta:
- *  1. HMAC-SHA256 signature verified over the RAW body BEFORE any processing.
- *     Invalid → 403 immediately. No DB queries before this check.
- *  2. 200 returned within 5 seconds. All real work happens in `after()` -
- *     the response is sent first, processing continues in the background of
- *     the same invocation (supported on Vercel and Cloudflare via OpenNext).
- */
-
-import { after } from 'next/server';
+// Receive-only migration. Keep Meta verification working, but never enqueue
+// signed events from this period for later delivery.
 import { getMetaSettings } from '@/lib/settings';
 import { hmacSha256Hex, safeCompare } from '@/lib/crypto';
-import { processWebhookPayload } from '@/lib/automation/processWebhook';
-import { processDueJobs } from '@/lib/automation/engine';
 import { createLogger } from '@/lib/logger';
 import { debugLog } from '@/lib/debugLog';
-import type { MetaWebhookBody } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -91,28 +75,5 @@ export async function POST(request: Request): Promise<Response> {
 
   debugLog('webhook', 'info', 'signature_check', 'ok', 'HMAC-SHA256 signature verified', {});
 
-  let body: MetaWebhookBody;
-  try {
-    body = JSON.parse(rawBody) as MetaWebhookBody;
-  } catch {
-    // Signed but unparseable - acknowledge so Meta doesn't retry forever.
-    return Response.json({ status: 'ignored' }, { status: 200 });
-  }
-
-  // All heavy lifting AFTER the 200 is on the wire.
-  after(async () => {
-    try {
-      const enqueued = await processWebhookPayload(body);
-      // Fast path: drain what we just enqueued (plus any other due jobs).
-      if (enqueued > 0) {
-        await processDueJobs(Math.max(enqueued, 5));
-      }
-    } catch (err) {
-      logger.error({ err }, 'Webhook background processing failed (200 already sent)');
-      debugLog('webhook', 'error', 'payload_processing', 'error',
-        `Unhandled error during background processing: ${err instanceof Error ? err.message : String(err)}`, {});
-    }
-  });
-
-  return Response.json({ status: 'ok' }, { status: 200 });
+  return Response.json({ status: 'paused' });
 }

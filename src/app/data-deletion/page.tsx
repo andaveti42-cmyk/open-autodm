@@ -25,7 +25,7 @@ export default function DataDeletionPage() {
             </p>
 
             <p className="mt-4">
-              <strong>YOUR_EMAIL_HERE</strong>
+              <strong>andaveti42@gmail.com</strong>
             </p>
           </section>
 

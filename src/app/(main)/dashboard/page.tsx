@@ -53,6 +53,11 @@ export default function DashboardPage() {
                 </Link>
             </div>
 
+            <section role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+                <h2 className="font-semibold">Automatic sending is paused for all accounts</h2>
+                <p className="mt-1">Instagram login and webhook verification are available. New events will not be queued. Existing jobs will not run during the migration.</p>
+            </section>
+
             {/* Stats */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {stats.map((stat) => (
@@ -73,7 +78,7 @@ export default function DashboardPage() {
                     <h2 className="text-[14px] font-heading font-semibold text-foreground">Getting started</h2>
                     <p className="text-[13px] text-muted-foreground mt-0.5 mb-4">
                         {allDone
-                            ? "Everything is configured - your automations are live."
+                            ? "Setup complete. Automatic sending remains paused."
                             : "Four steps between you and a working automation."}
                     </p>
                     <div className="space-y-1.5">
@@ -112,7 +117,7 @@ export default function DashboardPage() {
                         {[
                             { label: "Meta app", ok: !!setup?.configured, detail: setup?.configured ? "Configured" : "Pending" },
                             { label: "Instagram", ok: !!connectedAccount, detail: connectedAccount ? `@${connectedAccount.username}` : "Not connected" },
-                            { label: "Engine", ok: activeCount > 0, detail: activeCount > 0 ? `${activeCount} live` : "Idle" },
+                            { label: "Engine", ok: false, detail: "Paused" },
                         ].map((row) => (
                             <div key={row.label} className="flex items-center justify-between h-10 px-3 rounded-lg bg-muted/40">
                                 <div className="flex items-center gap-2.5">

@@ -98,7 +98,7 @@ export default function TermsPage() {
             <p>
               Questions about these Terms may be sent to:
               <br />
-              <strong>YOUR_EMAIL_HERE</strong>
+              <strong>andaveti42@gmail.com</strong>
             </p>
           </section>
         </div>

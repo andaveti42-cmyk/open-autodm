@@ -7,12 +7,11 @@
  *  - Vercel daily cron (vercel.json) as a safety net.
  *
  * Does three things:
- *  1. Drains due queue jobs (rate-limit overflow, retries, stuck jobs).
+ *  1. Reports the migration hold. No queued jobs are claimed.
  *  2. Silently refreshes Instagram tokens expiring within 10 days.
  *  3. Housekeeping: prunes old debug events / rate events / finished jobs.
  */
 
-import { processDueJobs } from '@/lib/automation/engine';
 import { createServiceClient } from '@/lib/supabase/service';
 import { refreshLongLivedToken } from '@/lib/instagram/oauth';
 import { decrypt, encrypt, safeCompare } from '@/lib/crypto';
@@ -84,7 +83,8 @@ async function handle(request: Request): Promise<Response> {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const drain = await processDueJobs(25);
+  // Keep maintenance running without touching the old delivery backlog.
+  const drain = { paused: true, claimed: 0 };
   const tokensRefreshed = await refreshExpiringTokens();
 
   const db = createServiceClient();

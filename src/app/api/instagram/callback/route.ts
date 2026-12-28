@@ -87,8 +87,7 @@ export async function GET(request: Request): Promise<Response> {
         access_token_encrypted: encryptedToken,
         token_expires_at: expiresAt.toISOString(),
         is_active: true,
-        paused_until: null,
-        pause_reason: null,
+        // A reconnect must not clear a previous account restriction.
       },
       { onConflict: 'instagram_user_id', ignoreDuplicates: false }
     );
