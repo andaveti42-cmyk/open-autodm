@@ -1,3 +1,4 @@
+import { validPublicReply } from '@/lib/automation/commentLink';
 import {prepareButtons} from '@/lib/automation/tracking';
 import { META_RATE_LIMIT_CODES } from '@/lib/instagram/errors';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -93,4 +94,21 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
     if (result.error) console.warn('Inbox history unavailable');
   } catch { console.warn('Inbox history unavailable'); }
   return messageId;
+}
+
+export async function replyAfterDm(commentId: string, token: string, text: string) {
+  const job = leases.getStore();
+  if (!job?.locked_at || !allowedAccount(job.payload.instagramAccountId) ||
+      job.job_type !== 'auto_dm' || job.payload.triggerEventId !== commentId ||
+      !/^\d+$/.test(commentId) || !validPublicReply(text)) return;
+  const {data,error} = await createServiceClient().rpc('claim_public_reply', {
+    p_job:job.id, p_lease:job.locked_at, p_text:text,
+  });
+  if (error || data !== true) return;
+  const response = await fetch('https://graph.instagram.com/v23.0/' + commentId + '/replies', {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
+    headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},
+    body:JSON.stringify({message:text}),
+  });
+  if (!response.ok || !(await response.json())?.id) throw new Error('Public reply unavailable');
 }

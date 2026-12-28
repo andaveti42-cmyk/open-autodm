@@ -3,7 +3,7 @@
  * Identity always from the verified JWT; ownership always checked in SQL.
  */
 
-import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
+import { isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
 import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -100,6 +100,10 @@ export async function POST(request: Request): Promise<Response> {
   const data = parsed.data;
   if (data.dmCooldownMinutes != null && data.type !== 'dm_reply') {
     return Response.json({ error: 'Repeat replies require a Direct message rule.' }, {status:400});
+  }
+  const replies = data.commentReplyOptions ?? [];
+  if (isCommentLink(data.keywords) && (replies.length > 1 || !replies.every(validPublicReply))) {
+    return Response.json({error:'Public replies must be short and contain no links.'}, {status:400});
   }
   if (data.isActive && !(data.type === 'comment_dm' && isCommentLink(data.keywords) &&
       data.dmOpeningMessageEnabled && validCommentLink(data.dmOpeningMessage) &&

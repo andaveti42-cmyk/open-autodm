@@ -1025,3 +1025,14 @@ test('subscription status never attributes the first of several apps to this acc
   assert.equal(status.ok,false);
   assert.equal(status.fields.length,0);
 });
+
+test('public reply never includes the private link or comment text',async()=>{
+  const sent=[];
+  const guard=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>({rpc:async()=>({data:true})})}},
+    {fetch:async(url,init)=>{sent.push(JSON.parse(init.body));return {ok:true,json:async()=>({id:'1'})}}})('@/lib/instagram/delivery');
+  const job={id:'job',job_type:'auto_dm',locked_at:'lease',payload:{instagramAccountId:'account',triggerEventId:'123',commentText:'https://example.org'}};
+  for(const value of ['https://example.org','www.example.org','example․org','❤️','Ուղարկեցի անձնական նամակով 📩']){
+    await guard.withDeliveryLease(job,()=>guard.replyAfterDm('123','fixture',value));
+  }
+  assert.deepEqual(sent,[{message:'❤️'},{message:'Ուղարկեցի անձնական նամակով 📩'}]);
+});

@@ -2,7 +2,7 @@
  * Automations CRUD - update + delete a single automation.
  */
 
-import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
+import { isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
 import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -68,6 +68,10 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
   }
 
   const patch = parsed.data;
+  const replies = patch.comment_reply_options ?? [];
+  if (isCommentLink(patch.keywords) && (replies.length > 1 || !replies.every(validPublicReply))) {
+    return Response.json({error:'Public replies must be short and contain no links.'}, {status:400});
+  }
   if ((patch.is_active ?? existing.is_active) && !(existing.type === 'comment_dm' &&
       isCommentLink(patch.keywords) && patch.dm_opening_message_enabled &&
       validCommentLink(patch.dm_opening_message) && patch.dm_opening_message_button_title === null &&

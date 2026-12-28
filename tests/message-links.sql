@@ -44,7 +44,12 @@ begin
     from job_queue where id=j returning id into j;
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
   assert result ? 'ticket',result::text;
+  update automations set comment_reply_options=array['❤️'] where id=a;
+  assert not claim_public_reply(j,lease,'❤️');
   assert finish_delivery((result->>'ticket')::uuid,true,null);
+  assert not claim_public_reply(j,lease,'wrong');
+  assert claim_public_reply(j,lease,'❤️');
+  assert not claim_public_reply(j,lease,'❤️');
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
   assert result ? 'blocked',result::text;
 end;

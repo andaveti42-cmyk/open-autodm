@@ -474,6 +474,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                 </section>
 
                 {isComment && isAnyMode ? (
+                    <>
                     <label className="block space-y-2 text-sm">
                         Link to send privately · All comments, including emojis 🔥 ❤️
                         <input type="url" placeholder="https://example.com" aria-label="Link to send privately" maxLength={1000}
@@ -485,6 +486,20 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                             This takes priority over keyword rules. Save pauses delivery. Activate requires an approved account.
                         </span>
                     </label>
+                    <section className="space-y-2 text-sm">
+                        <label htmlFor="public-reply">Public reply after DM · optional</label>
+                        <div className="flex flex-wrap gap-2">
+                            {["", "❤️", "👍", "Ուղարկեցի անձնական նամակով 📩"].map(reply =>
+                                <button type="button" key={reply} aria-pressed={(data.publicReply ?? "") === reply}
+                                    className="rounded-lg border px-3 py-2 aria-pressed:bg-muted"
+                                    onClick={() => onUpdate({publicReply:reply})}>{reply || "No reply"}</button>)}
+                        </div>
+                        <input id="public-reply" className="block w-full rounded-lg border bg-background p-3"
+                            placeholder="Custom reply without links" maxLength={120} value={data.publicReply ?? ""}
+                            onChange={e => onUpdate({publicReply:e.target.value})} />
+                        <p className="text-xs text-muted-foreground">Only this text will be public. Links stay in Direct.</p>
+                    </section>
+                    </>
                 ) : <>
                 <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
                     Only specific keywords trigger a reply. Public replies are off. A comment can receive one private reply.

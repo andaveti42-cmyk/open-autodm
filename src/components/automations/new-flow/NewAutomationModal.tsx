@@ -1,6 +1,6 @@
 "use client";
 
-import { COMMENT_LINK, isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
+import { COMMENT_LINK, isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
 import { createPortal } from "react-dom";
@@ -52,6 +52,7 @@ export type AutomationFlowData = {
     keywordsAnyMode: boolean;
     commentLink?: string;
     customReplies: string[];
+    publicReply?: string;
     isAutoDmEnabled: boolean;
     dmOpeningMessageEnabled: boolean;
     dmOpeningMessage: string;
@@ -108,6 +109,7 @@ function automationToFlowData(automation: AutomationFromDB): AutomationFlowData 
         keywords,
         keywordsAnyMode: automation.type === "comment_dm" && isCommentLink(automation.keywords),
         commentLink: isCommentLink(automation.keywords) ? automation.dm_opening_message : "",
+        publicReply: isCommentLink(automation.keywords) ? automation.comment_reply_options[0] ?? "" : "",
         customReplies: automation.comment_reply_options.length > 0
             ? automation.comment_reply_options
             : defaults.customReplies,
@@ -218,7 +220,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
             dmCooldownMinutes: dbType === 'dm_reply' ? flowData.dmCooldownMinutes ?? null : null,
             keywords: anyLink ? [COMMENT_LINK] : !flowData.keywordsAnyMode && flowData.keywords.length > 0 ? flowData.keywords : null,
             // Public comment replies only exist for comment automations
-            commentReplyOptions: isComment ? flowData.customReplies : [],
+            commentReplyOptions: anyLink ? [flowData.publicReply?.trim() ?? ""].filter(Boolean) : isComment ? flowData.customReplies : [],
             dmOpeningMessageEnabled: anyLink || (flowData.isAutoDmEnabled && flowData.dmOpeningMessageEnabled),
             dmOpeningMessage: anyLink ? flowData.commentLink?.trim() ?? "" : flowData.dmOpeningMessage,
             dmOpeningMessageButtonTitle: anyLink ? null : flowData.dmOpeningMessageButtonTitle || null,
@@ -233,6 +235,10 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
 
     const handleSave = (activate: boolean) => {
         setActivateError(null);
+        if (anyLink && flowData.publicReply?.trim() && !validPublicReply(flowData.publicReply.trim())) {
+            setActivateError("Public replies can contain words and emojis only. Put the link in the private field.");
+            return;
+        }
         if (anyLink && activate && !validCommentLink(flowData.commentLink?.trim())) {
             setActivateError("Enter a valid HTTPS link before activating.");
             return;

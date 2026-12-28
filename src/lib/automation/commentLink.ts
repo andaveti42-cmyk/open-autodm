@@ -12,3 +12,8 @@ export function validCommentLink(value?: string) {
     return !url.username && !url.password && !value.includes('{');
   } catch { return false; }
 }
+
+export function validPublicReply(text: string) {
+  return text.length <= 120 && !!text.trim() &&
+    /^[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d !?,։՜՛՞՝]+$/u.test(text);
+}

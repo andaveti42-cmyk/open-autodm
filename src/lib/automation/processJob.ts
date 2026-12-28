@@ -1,5 +1,5 @@
 import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
-import { DeliveryStop } from '@/lib/instagram/delivery';
+import { DeliveryStop, replyAfterDm } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
@@ -218,7 +218,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 
   await markJobStatus(db, payload, 'processing', null);
 
-  // Public comment replies are disabled.
+  // Public acknowledgements require a successful private delivery.
   // Compose + send the opening DM ─────────────────────────────────────
   if (!automation.dm_opening_message_enabled || !automation.dm_opening_message.trim()) {
     // Opening message is off - the FIRST response becomes the initial DM.
@@ -375,6 +375,14 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
   }
 
   await markJobStatus(db, payload, 'sent', null, new Date());
+
+  if (commentLink && automation.comment_reply_options?.length === 1) {
+    try {
+      await replyAfterDm(payload.triggerEventId, accessToken, automation.comment_reply_options[0]!);
+    } catch {
+      logger.warn({ jobId: payload.triggerEventId }, 'Optional public reply failed after DM');
+    }
+  }
 
   if (sessionId) {
     await db.from('dm_logs').insert({
