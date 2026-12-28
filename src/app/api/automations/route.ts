@@ -78,7 +78,18 @@ export async function GET(request: Request): Promise<Response> {
     logger.error({ err: error, userId: user.id }, 'Failed to fetch automations');
     return Response.json({ error: 'Failed to fetch automations' }, { status: 500 });
   }
-  return Response.json({ automations: data ?? [] });
+  const latest = new Map<string,string>();
+  if (requestedAccountId && data?.some(a => a.type === 'comment_dm' && !a.post_id)) {
+    const {data:jobs} = await db.from('job_queue')
+      .select('rule:payload->>automationId,media:payload->>postId')
+      .eq('payload->>instagramAccountId',requestedAccountId)
+      .eq('payload->>triggerType','comment').order('created_at',{ascending:false}).limit(100);
+    for (const job of jobs ?? []) {
+      if (typeof job.rule === 'string' && typeof job.media === 'string' && !latest.has(job.rule))
+        latest.set(job.rule,job.media);
+    }
+  }
+  return Response.json({ automations: (data ?? []).map(a=>({...a,last_post_id:latest.get(a.id) ?? null})) });
 }
 
 export async function POST(request: Request): Promise<Response> {

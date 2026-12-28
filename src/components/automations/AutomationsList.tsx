@@ -1,10 +1,27 @@
 "use client";
 
+import { useInstagramPosts } from "@/hooks/useInstagramPosts";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageCircle, Send, Image as ImageIcon, Clock, Sparkles, Pencil, Layers, Instagram, AlertTriangle, Trash2, X, MousePointerClick } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AutomationFromDB } from "@/hooks/useAutomations";
+
+function PostCover({rule}: {rule:AutomationFromDB}) {
+    const {data} = useInstagramPosts(rule.instagram_account_id);
+    const posts = data?.pages.flatMap(page=>page.posts) ?? [];
+    const match = posts.find(post => post.id === (rule.post_id ?? rule.last_post_id));
+    const media = match ?? (!rule.post_id ? posts.find(post=>post.type==="reel" && post.thumbnail_url) : undefined);
+    const [broken,setBroken] = useState<string[]>([]);
+    const url = [media?.thumbnail_url,rule.post_thumbnail_url].find(src=>src && !broken.includes(src));
+    const label = rule.post_id ? "Selected post" : match ? "Latest commented post · All posts" : "Recent reel · All posts";
+    const image = <div className="relative h-16 w-12 overflow-hidden rounded-lg bg-muted flex items-center justify-center">
+        {url ? <img src={url} alt={label} referrerPolicy="no-referrer" onError={()=>setBroken(old=>[...old,url])}
+            className="absolute inset-0 h-full w-full object-cover" /> : <Layers className="size-4 text-muted-foreground" />}
+        {!rule.post_id && url && <Layers className="absolute bottom-1 right-1 size-4 rounded bg-black/70 text-white p-0.5" />}
+    </div>;
+    return media?.permalink ? <a href={media.permalink} title={label} target="_blank" rel="noopener noreferrer">{image}</a> : image;
+}
 
 const TYPE_CONFIG: Record<string, { label: string; icon: React.ComponentType<{ className?: string }>; className: string }> = {
     comment_dm: { label: "Comment → DM", icon: MessageCircle, className: "bg-[#F97316]/10 text-[#F97316]" },
@@ -21,7 +38,7 @@ function triggerDescription(automation: AutomationFromDB): string {
     if (automation.type === "follow") return "New follower";
     const keywords = automation.keywords;
     if (!keywords || keywords.length === 0 || keywords.includes("*ANY*") || keywords.includes("*ANY_LINK*")) {
-        return "Any trigger";
+        return automation.type === "comment_dm" ? "Any comment" : "Any trigger";
     }
     return `"${keywords[0]}"${keywords.length > 1 ? ` +${keywords.length - 1}` : ""}`;
 }
@@ -77,7 +94,7 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                 const TypeIcon = typeConfig.icon;
                 const isConfirmingDelete = confirmDeleteId === automation.id;
                 const hasPost = !!automation.post_id;
-                const thumbUrl = automation.post_thumbnail_url;
+
 
                 return (
                     <motion.div
@@ -98,20 +115,7 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                                         <div className={cn("w-10 h-10 rounded-lg flex items-center justify-center", typeConfig.className)}>
                                             <TypeIcon className="w-4 h-4" />
                                         </div>
-                                    ) : hasPost && thumbUrl ? (
-                                        <div className="relative flex items-center justify-center w-10 h-10 rounded-lg overflow-hidden bg-muted">
-                                            <Instagram className="w-4 h-4 text-muted-foreground" />
-                                            <img key={thumbUrl} src={thumbUrl} alt="" onError={event => { event.currentTarget.hidden = true; }} className="absolute inset-0 w-full h-full object-cover" />
-                                        </div>
-                                    ) : hasPost ? (
-                                        <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
-                                            <Instagram className="w-4 h-4 text-muted-foreground/60" />
-                                        </div>
-                                    ) : (
-                                        <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
-                                            <Layers className="w-4 h-4 text-muted-foreground/60" />
-                                        </div>
-                                    )}
+                                    ) : <PostCover rule={automation} />}
                                 </div>
 
                                 <div className="flex flex-col gap-1 min-w-0">

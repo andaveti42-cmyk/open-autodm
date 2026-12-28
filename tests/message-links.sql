@@ -51,6 +51,16 @@ begin
     from job_queue where id=j returning id into j;
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
   assert result ? 'ticket',result::text;
+  assert queue_activity(gen_random_uuid(),a) is null;
+  assert not defer_rejected_comment((result->>'ticket')::uuid,j,lease-interval '1 second',120);
+  assert defer_rejected_comment((result->>'ticket')::uuid,j,lease,120);
+  assert not defer_rejected_comment((result->>'ticket')::uuid,j,lease,120);
+  assert (select delivery_after>now()+interval '119 seconds' from instagram_accounts where id=a);
+  assert jsonb_array_length(queue_activity(a,a)->'items')=2;
+  assert (reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}') ? 'wait');
+  update instagram_accounts set delivery_after=null where id=a;
+  result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
+  assert result ? 'ticket',result::text;
   update automations set comment_reply_options=array['❤️'] where id=a;
   assert not claim_public_reply(j,lease,'❤️');
   assert finish_delivery((result->>'ticket')::uuid,true,null);

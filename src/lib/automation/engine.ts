@@ -71,7 +71,10 @@ async function runJob(job: JobQueueRow, result: DrainResult): Promise<void> {
     }
   } catch (err) {
     if (err instanceof DeliveryStop) return fail(err.message);
-    if (err instanceof DeliveryWait) return defer(err.retryAfterMs, null, false);
+    if (err instanceof DeliveryWait) {
+      if (err.rejected && job.attempts + 1 >= job.max_attempts) return fail('Rate limit retries exhausted');
+      return defer(err.retryAfterMs, err.rejected ? 'Provider rate limit' : null, err.rejected);
+    }
     if (err instanceof AccountOnPause) {
       return defer(Math.max(60000, err.resumeAtMs - Date.now() + 60000), 'Account paused', false);
     }

@@ -1,5 +1,6 @@
 "use client";
 
+import { QueueStatus } from "@/components/dashboard/QueueStatus";
 import { useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
@@ -13,7 +14,7 @@ import type { AutomationFromDB } from "@/hooks/useAutomations";
 import { AutomationDebugPanel } from "@/components/debug/AutomationDebugPanel";
 
 export default function AutomationsPage() {
-    const [activeTab, setActiveTab] = useState<"automations" | "contacts">("automations");
+    const [activeTab, setActiveTab] = useState<"automations" | "queue" | "contacts">("automations");
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingAutomation, setEditingAutomation] = useState<AutomationFromDB | null>(null);
 
@@ -46,7 +47,7 @@ export default function AutomationsPage() {
             {/* Tabs + new */}
             <div className="flex items-center justify-between flex-wrap gap-3">
                 <div className="inline-flex items-center bg-muted rounded-lg p-0.5">
-                    {(["automations", "contacts"] as const).map((tab) => (
+                    {(["automations", "queue", "contacts"] as const).map((tab) => (
                         <button
                             key={tab}
                             onClick={() => setActiveTab(tab)}
@@ -71,13 +72,15 @@ export default function AutomationsPage() {
                 </button>
             </div>
 
+            {activeTab === "automations" && <>
             <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
                 <strong>Send a link for every comment.</strong> Choose Comment to DM → Any comment. Configure Auto DM or choose Direct link to send a URL immediately. Emojis count too.
             </div>
             <Link href="/flows" className="inline-block text-sm font-semibold underline underline-offset-4">Flow Builder · simulate a draft →</Link>
+            </>}
             {/* Content */}
             <div className="min-h-[420px]">
-                {activeTab === "automations" ? (
+                {activeTab === "queue" ? (accountId ? <QueueStatus accountId={accountId} /> : <p>Select an Instagram account.</p>) : activeTab === "automations" ? (
                     <AutomationsList
                         automations={automations ?? []}
                         isLoading={isLoading}

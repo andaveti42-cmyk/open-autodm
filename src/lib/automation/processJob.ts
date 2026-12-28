@@ -1,5 +1,5 @@
 import { isCommentLink, commentFlowError } from '@/lib/automation/commentLink';
-import { DeliveryStop, replyAfterDm } from '@/lib/instagram/delivery';
+import { DeliveryStop, DeliveryWait, replyAfterDm } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
@@ -262,7 +262,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
         accessToken
       );
     } catch (err) {
-      await markJobStatus(db, payload, 'failed', err instanceof Error ? err.message : String(err));
+      await markJobStatus(db, payload, err instanceof DeliveryWait ? 'queued' : 'failed', err instanceof Error ? err.message : String(err));
       throw err;
     }
 
@@ -369,7 +369,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
       const { error } = await db.from('automation_sessions').delete().eq('id', sessionId);
       if (error) throw new DeliveryStop('Session cleanup failed');
     }
-    await markJobStatus(db, payload, 'failed', err instanceof Error ? err.message : String(err));
+    await markJobStatus(db, payload, err instanceof DeliveryWait ? 'queued' : 'failed', err instanceof Error ? err.message : String(err));
     throw err;
   }
 

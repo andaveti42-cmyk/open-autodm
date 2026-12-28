@@ -17,10 +17,11 @@ export async function GET(request: Request): Promise<Response> {
   if (!account) return Response.json({ error: 'Account not found' }, { status: 404 });
   const { data, error } = await db.rpc('queue_summary', { p_account: account.id });
   if (error || !data) return Response.json({ error: 'Queue unavailable' }, { status: 503 });
-  const review = await db.rpc('queue_review', { p_account: account.id, p_owner: user.id });
+  const args = { p_account: account.id, p_owner: user.id };
+  const [review,activity] = await Promise.all([db.rpc('queue_review',args),db.rpc('queue_activity',args)]);
   const hold = account.delivery_hold || (!account.is_active || !account.delivery_since
     ? 'Manual review required' : !allowedAccount(id) ? 'Disabled on this deployment' : null);
-  return Response.json({ ...data, review: review.error ? null : review.data, pausedUntil: account.paused_until, hold, nextAllowed: account.delivery_after }, {
+  return Response.json({ ...data, activity: activity.error ? null : activity.data, review: review.error ? null : review.data, pausedUntil: account.paused_until, hold, nextAllowed: account.delivery_after }, {
     headers: { 'Cache-Control': 'private, no-store' },
   });
 }

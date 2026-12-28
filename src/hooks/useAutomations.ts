@@ -9,6 +9,7 @@ export interface AutomationFromDB {
   name: string;
   type: 'comment_dm' | 'dm_reply' | 'story_reply' | 'story_mention' | 'share_to_story' | 'follow';
   is_active: boolean;
+  last_post_id?: string | null;
   post_id: string | null;
   post_thumbnail_url: string | null;
   post_caption: string | null;

@@ -384,8 +384,8 @@ for (const owner of ['owner', 'other']) {
     const db = memoryDb({ instagram_accounts: [{ id: 'test', user_id: 'owner' }] });
     let calls = 0;
     db.rpc = async (name, args) => {
-      assert.equal(name, calls === 0 ? 'queue_summary' : 'queue_review');
-      if (name === 'queue_review') assert.equal(args.p_owner, owner);
+      assert.equal(name, ['queue_summary','queue_review','queue_activity'][calls]);
+      if (name !== 'queue_summary') assert.equal(args.p_owner, owner);
       assert.equal(args.p_account, 'test');
       calls++;
       return { data: { ready: 1 } };
@@ -396,11 +396,11 @@ for (const owner of ['owner', 'other']) {
     }, { URL, Response });
     const res = await load('@/app/api/queue-summary/route').GET(new Request('http://localhost/?accountId=test'));
     assert.equal(res.status, owner === 'owner' ? 200 : 404);
-    assert.equal(calls, owner === 'owner' ? 2 : 0);
+    assert.equal(calls, owner === 'owner' ? 3 : 0);
   });
 }
 
-function transport({ reservation = { data: { ticket: 'ticket' } }, status = 200, response = {message_id:'id'}, offline, ack = true, allow='account' } = {}) {
+function transport({ comment=false, reservation = { data: { ticket: 'ticket' } }, status = 200, response = {message_id:'id'}, offline, ack = true, allow='account' } = {}) {
   const calls = [], requests = [];
   const load = sourceLoader({
     '@/lib/supabase/service': { createServiceClient: () => ({
@@ -417,7 +417,7 @@ function transport({ reservation = { data: { ticket: 'ticket' } }, status = 200,
   } });
   const guard=load('@/lib/instagram/delivery');
   const send=()=>load('@/lib/instagram/api').sendInstagramDm('creator',{id:'user'},'test','test-token');
-  const run=()=>guard.withDeliveryLease({id:'job',locked_at:'lease',payload:{instagramAccountId:'account',igAccountIgsid:'creator'}},send);
+  const run=()=>guard.withDeliveryLease({id:'job',locked_at:'lease',attempts:0,job_type:'auto_dm',payload:{triggerType:comment?'comment':'dm',instagramAccountId:'account',igAccountIgsid:'creator'}},send);
   return {run,send,requests,calls};
 }
 
@@ -1059,4 +1059,17 @@ test('English public reply presets and contractions pass without allowing URLs',
   const {PUBLIC_REPLIES,validPublicReply}=sourceLoader()('@/lib/automation/commentLink');
   for(const text of [...PUBLIC_REPLIES,"I've sent you a DM!"]) assert.ok(validPublicReply(text),text);
   for(const text of ['Check https://example.org','example.com','@account']) assert.equal(validPublicReply(text),false);
+});
+
+test('only explicit comment rate-limit rejections release a ticket for a bounded retry',async()=>{
+  const f=transport({comment:true,status:429,response:{error:{code:613}}});
+  await assert.rejects(f.run(),e=>e.rejected && e.retryAfterMs>=120000);
+  assert.equal(f.calls[1].name,'defer_rejected_comment');
+  assert.equal(f.requests.length,1);
+  for(const options of [{offline:true},{status:429,response:{error:{code:368}}},{status:500,response:{error:{code:613}}}]){
+    const blocked=transport({comment:true,...options});
+    await assert.rejects(blocked.run());
+    assert.equal(blocked.calls[1].name,'finish_delivery');
+    assert.equal(blocked.calls[1].args.p_accepted,false);
+  }
 });

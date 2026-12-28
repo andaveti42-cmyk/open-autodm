@@ -28,11 +28,16 @@ export const maxDuration = 60;
 
 const logger = createLogger('cron');
 
-function isAuthorized(request: Request): boolean {
+async function isAuthorized(request: Request): Promise<boolean> {
   const env = getEnv();
   const header = request.headers.get('authorization') ?? '';
   const provided = header.startsWith('Bearer ') ? header.slice(7) : '';
-  return provided.length > 0 && safeCompare(provided, env.CRON_SECRET);
+  if (provided && safeCompare(provided, env.CRON_SECRET)) return true;
+  if (request.method !== 'POST' || process.env.VERCEL_ENV !== 'production' || !/^tick-[0-9a-f-]{36}$/.test(provided)) return false;
+  const {data,error} = await createServiceClient().from('queue_ticks').delete()
+    .eq('token',provided.slice(5)).gt('expires_at',new Date().toISOString()).select('token').maybeSingle();
+  return !error && !!data;
+
 }
 
 async function refreshExpiringTokens(): Promise<number> {
@@ -83,7 +88,7 @@ async function refreshExpiringTokens(): Promise<number> {
 }
 
 async function handle(request: Request): Promise<Response> {
-  if (!isAuthorized(request)) {
+  if (!(await isAuthorized(request))) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

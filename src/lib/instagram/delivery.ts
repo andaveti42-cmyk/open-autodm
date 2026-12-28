@@ -21,7 +21,7 @@ export function deliveryCategory(status: number, code?: number): string {
 
 export class DeliveryStop extends Error {}
 export class DeliveryWait extends Error {
-  constructor(readonly retryAfterMs: number) {
+  constructor(readonly retryAfterMs: number, readonly rejected = false) {
     super('Delivery must wait');
     this.name = 'RateLimitDelay';
   }
@@ -56,6 +56,7 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
     throw new DeliveryStop(data?.blocked ?? 'Invalid delivery reservation');
   }
 
+  let retrySeconds = 0;
   let messageId: string | null = null;
   let reason = 'Unknown delivery outcome';
   try {
@@ -68,10 +69,24 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
       messageId = result.message_id;
     } else {
       const code = Number.isInteger(result?.error?.code) ? result.error.code : 'unknown';
+      if (response.status === 429 && !result?.message_id && !result?.id &&
+          job.job_type === 'auto_dm' && job.payload.triggerType === 'comment' &&
+          (META_RATE_LIMIT_CODES as readonly number[]).includes(code)) {
+        const header = response.headers?.get('retry-after');
+        const seconds = Number(header) || (header ? (Date.parse(header) - Date.now()) / 1000 : 0);
+        retrySeconds = Math.ceil(Math.max(120 * 2 ** Math.min(job.attempts, 5),
+          Number.isFinite(seconds) ? seconds : 0) + Math.random() * 15);
+      }
       reason = deliveryCategory(response.status, code) + ' · HTTP ' + response.status + ' / code ' + code;
     }
   } catch {
     // Do not log fetch errors containing account data.
+  }
+  if (retrySeconds > 0 && retrySeconds <= 86400) {
+    const rejected = await db.rpc('defer_rejected_comment', {
+      p_ticket:data.ticket,p_job:job.id,p_lease:job.locked_at,p_seconds:retrySeconds,
+    });
+    if (!rejected.error && rejected.data === true) throw new DeliveryWait(retrySeconds * 1000, true);
   }
   try {
     const ack = await db.rpc('finish_delivery', {

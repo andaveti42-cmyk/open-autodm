@@ -7,7 +7,13 @@ type ReviewItem = {
   id: string; at: string; attempts: number; reason: string;
   urgent: boolean; eligible: boolean; recovered: boolean;
 };
+type Activity = {
+  accepted:number;
+  items:{id:string; kind:string; name:string|null; status:string; at:string; due:string; deadline:string|null;
+    attempts:number; budget:number; outcome:string|null; reason:string|null}[];
+};
 type Summary = {
+  activity?:Activity|null;
   review: { expired: number; items: ReviewItem[] } | null;
   ready: number; delayed: number; processing: number; failed: number;
   hold: string | null; nextAllowed: string | null; attemptsHour: number; attemptsDay: number; unresolved: number;
@@ -20,7 +26,7 @@ export function QueueStatus({ accountId }: { accountId: string }) {
   const { data, isError, refetch } = useQuery({
     queryKey: ['queue-summary', accountId],
     queryFn: () => apiClient<Summary>('/queue-summary?accountId=' + encodeURIComponent(accountId)),
-    refetchInterval: 30000,
+    refetchInterval: 15000,
     gcTime: 0,
     retry: 1,
   });
@@ -42,9 +48,12 @@ export function QueueStatus({ accountId }: { accountId: string }) {
   return (
     <section className="bg-card border border-border rounded-xl p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-heading font-semibold">Message queue</h2>
+        <div className="flex items-center gap-3">
+          <h2 className="font-heading font-semibold">Message queue</h2>
+          <button className="text-xs underline" onClick={()=>void refetch()}>Refresh</button>
+        </div>
         <button type="button" disabled={stop.isPending || stop.isSuccess}
-          onClick={() => stop.mutate()}
+          onClick={() => { if(window.confirm("Stop all outgoing messages for this account? Manual review is required to restart.")) stop.mutate(); }}
           className="rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-60">
           {stop.isPending ? 'Stopping…' : stop.isSuccess ? 'Stop confirmed' : 'Stop sends for this account'}
         </button>
@@ -56,15 +65,15 @@ export function QueueStatus({ accountId }: { accountId: string }) {
           <div role="status" className="rounded-lg border border-border bg-muted/40 p-3 text-sm space-y-1">
             <p className="font-semibold">{stop.isSuccess ? 'Stopped by account owner' : data.hold
               ? 'Stopped · ' + data.hold : data.unresolved ? 'Waiting for delivery confirmation'
-              : data.pausedUntil && Date.parse(data.pausedUntil) > Date.now() ? 'Paused' : 'Pilot limits enabled'}</p>
+              : data.pausedUntil && Date.parse(data.pausedUntil) > Date.now() ? 'Paused' : 'Delivery enabled'}</p>
             <p className="text-xs">Attempts · {data.attemptsHour}/10 in 1 hour · {data.attemptsDay}/30 in 24 hours · 60s minimum gap</p>
             {data.unresolved > 0 && <p className="text-xs">One request is unresolved. Further sends are blocked.</p>}
             {data.nextAllowed && Date.parse(data.nextAllowed) > Date.now() &&
               <p className="text-xs">Cooldown until {local(data.nextAllowed)}</p>}
-            <p className="text-xs">Public replies and catch-all triggers are off. 20 new jobs in 60 seconds stops this account.</p>
+            <p className="text-xs">20 new jobs in 60 seconds pause this account. Replies and operator messages get priority.</p>
           </div>
-          <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            {Object.entries({ Waiting: data.ready, Scheduled: data.delayed, Processing: data.processing,
+          <dl className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+            {Object.entries({ 'Accepted (24h)':data.activity?.accepted ?? '—', Waiting: data.ready, Scheduled: data.delayed, Processing: data.processing,
               'Failed (24h)': data.failed }).map(([label, value]) => (
               <div key={label}>
                 <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -72,6 +81,27 @@ export function QueueStatus({ accountId }: { accountId: string }) {
               </div>
             ))}
           </dl>
+          {data.activity === null && <p role="alert">Job history unavailable. Refresh to retry.</p>}
+          {data.activity && <div className="space-y-3 border-t pt-4">
+            <h3 className="text-sm font-semibold">Recent jobs · latest 100</h3>
+            <p className="text-xs text-muted-foreground">Temporary checks and confirmed comment DM rate limits retry with increasing delays. Unknown outcomes require review. Times are local.</p>
+            {!data.activity.items.length && <p className="text-sm">No jobs yet.</p>}
+            <div className="max-h-96 overflow-y-auto divide-y">
+            {data.activity.items.map(j=>{
+              const pending=j.status==='pending';
+              const label=pending ? (j.attempts ? 'Retry scheduled' : Date.parse(j.due)>Date.now() ? 'Scheduled' : 'Waiting')
+                : j.outcome==='in_flight' ? 'Confirming' : j.status==='failed' ? 'Failed'
+                : j.status==='processing' ? 'Processing' : j.outcome==='accepted' ? 'Accepted' : 'Skipped';
+              return <div key={j.id} className="grid gap-1 py-3 text-xs sm:grid-cols-[1fr_auto] sm:gap-x-4">
+                <div className="font-medium">{j.name || j.kind.replaceAll('_',' ')} · #{j.id.slice(0,8)}</div>
+                <strong className={label==='Accepted'?'text-emerald-600':label==='Failed'?'text-red-500':'text-foreground'}>{label}</strong>
+                <div className="text-muted-foreground">{local(j.at)} · {j.kind.replaceAll('_',' ')}{j.reason && ' · '+j.reason}</div>
+                <span>Attempts {Math.min(j.budget,j.attempts+(j.status==='processing'||j.outcome==='accepted'?1:0))}/{j.budget}</span>
+                {pending && <div className="sm:col-span-2">Earliest run {local(new Date(Math.max(Date.parse(j.due),Date.parse(data.nextAllowed||'')||0,Date.parse(data.pausedUntil||'')||0)).toISOString())}{j.deadline && ' · Expires '+local(j.deadline)}</div>}
+              </div>;
+            })}
+            </div>
+          </div>}
           {!data.review ? <p role="alert" className="text-xs text-destructive">Delivery review unavailable.</p> :
             <div className="border-t border-border pt-4 space-y-2">
               <div className="flex flex-wrap justify-between gap-2">
