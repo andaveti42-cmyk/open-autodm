@@ -12,3 +12,5 @@ Entry format: YYYY-MM-DD UTC | Phase and task | Change and paths | Evidence or b
 
 - 2026-12-28 | Planning | Created docs/ROADMAP.md with 12 phases and 40 checks including release verification. GitHub Issues is disabled. No product code or delivery settings changed.
 - 2026-12-28 | Planning | Added the immediate change logging rule and entry format in AGENTS.md. Next action is a read-only queue baseline for phase 01.
+- 2026-12-28 | Research | Added docs/GITHUB-REFERENCES.md with 23 pinned sources and 40 roadmap mappings. No implementation tasks completed.
+- 2026-12-28 | Research | Linked the guide from docs/ROADMAP.md. All 48 pinned source and license paths responded successfully. Integration testing remains pending.

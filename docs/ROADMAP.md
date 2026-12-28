@@ -1,5 +1,7 @@
 # Open AutoDM delivery and growth roadmap
 
+[GitHub reference guide for all 40 checks](GITHUB-REFERENCES.md)
+
 Baseline: 4004493. This is a work plan. Unchecked items are unverified or outstanding. Keep existing features working. Use US English for product copy, errors, and docs. Use synthetic recipients and mocked provider responses in tests.
 
 ## P0 · Delivery reliability
