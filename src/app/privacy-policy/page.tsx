@@ -44,7 +44,8 @@ export default function PrivacyPolicyPage() {
             </h2>
             <p>
               Information is used only to provide Instagram automation
-              functionality, deliver requested responses, manage connected
+              functionality, display conversations and contact tags, deliver
+              requested responses, manage connected
               Instagram accounts, prevent duplicate sends, provide analytics,
               troubleshoot errors, and maintain service security.
             </p>
@@ -58,6 +59,19 @@ export default function PrivacyPolicyPage() {
               This instance is self-hosted. Application data is stored in the
               instance owner's Supabase project. Instagram access tokens and
               application credentials are encrypted before being stored.
+            </p>
+            <p className="mt-3">
+              When link tracking is enabled, a random button link associates opens with the
+              original recipient, destination and post. We store the number of opens and the
+              first and last opening times. Forwarded links may be attributed to the original
+              recipient. Link records are separate from Inbox message cleanup.
+            </p>
+            <p className="mt-3">
+              Inbox records new text messages even when automated replies are paused.
+              Scheduled cleanup removes Inbox message bodies older than 30 days.
+              Contact tags, timestamps and opt-out settings remain separate from this cleanup,
+              as do automation logs and queued jobs. Sending STOP by direct message
+              blocks further replies through this service.
             </p>
           </section>
 

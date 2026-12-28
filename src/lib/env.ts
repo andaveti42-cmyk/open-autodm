@@ -62,19 +62,14 @@ export function getEnv(): ServerEnv {
   return cached;
 }
 
-/**
- * Resolve the deployment's public base URL.
- * Prefers NEXT_PUBLIC_APP_URL; falls back to the incoming request origin so
- * the app works out-of-the-box on preview deployments too.
- */
+// Never construct OAuth callbacks from forwarded host headers.
 export function getAppUrl(request?: Request): string {
-  const fromEnv = process.env['NEXT_PUBLIC_APP_URL'];
-  if (fromEnv) return fromEnv.replace(/\/$/, '');
-  if (request) {
-    const url = new URL(request.url);
-    const proto = request.headers.get('x-forwarded-proto') ?? url.protocol.replace(':', '');
-    const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? url.host;
-    return `${proto}://${host}`;
+  const configured = process.env['NEXT_PUBLIC_APP_URL'];
+  const url = new URL(configured || request?.url || '');
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if ((!configured && !local) || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
+      url.username || url.password || (configured && (url.pathname !== '/' || url.search || url.hash))) {
+    throw new Error('Configure NEXT_PUBLIC_APP_URL as the HTTPS site origin');
   }
-  throw new Error('NEXT_PUBLIC_APP_URL is not set and no request context is available');
+  return url.origin;
 }

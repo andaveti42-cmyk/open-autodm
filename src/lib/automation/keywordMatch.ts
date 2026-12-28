@@ -10,12 +10,12 @@ export function keywordMatches(text: string, keywords: string[] | null): boolean
     return true;
   }
 
-  const normalizedText = text.toLowerCase();
+  const normalizedText = text.normalize('NFC').toLowerCase();
 
   return keywords.some((keyword) => {
-    const normalizedKeyword = keyword.toLowerCase().trim();
+    const normalizedKeyword = keyword.normalize('NFC').toLowerCase().trim();
     if (!normalizedKeyword) return false;
-    const wordBoundaryRegex = new RegExp(`\\b${escapeRegex(normalizedKeyword)}\\b`);
+    const wordBoundaryRegex = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${escapeRegex(normalizedKeyword)}(?![\\p{L}\\p{M}\\p{N}_])`, 'u');
     return wordBoundaryRegex.test(normalizedText);
   });
 }

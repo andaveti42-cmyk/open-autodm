@@ -7,11 +7,13 @@
  *  - Vercel daily cron (vercel.json) as a safety net.
  *
  * Does three things:
- *  1. Reports the migration hold. No queued jobs are claimed.
+ *  1. Drains due queue jobs (rate-limit overflow, retries, stuck jobs).
  *  2. Silently refreshes Instagram tokens expiring within 10 days.
  *  3. Housekeeping: prunes old debug events / rate events / finished jobs.
  */
 
+import { drainInbox } from '@/lib/automation/inbox';
+import { processDueJobs } from '@/lib/automation/engine';
 import { createServiceClient } from '@/lib/supabase/service';
 import { refreshLongLivedToken } from '@/lib/instagram/oauth';
 import { decrypt, encrypt, safeCompare } from '@/lib/crypto';
@@ -29,7 +31,7 @@ const logger = createLogger('cron');
 function isAuthorized(request: Request): boolean {
   const env = getEnv();
   const header = request.headers.get('authorization') ?? '';
-  const provided = header.startsWith('Bearer ') ? header.slice(7) : new URL(request.url).searchParams.get('secret') ?? '';
+  const provided = header.startsWith('Bearer ') ? header.slice(7) : '';
   return provided.length > 0 && safeCompare(provided, env.CRON_SECRET);
 }
 
@@ -59,13 +61,15 @@ async function refreshExpiringTokens(): Promise<number> {
           { accountId: account.id });
         continue;
       }
-      await db
+      const saved = await db
         .from('instagram_accounts')
         .update({
           access_token_encrypted: encrypt(result.access_token, env.TOKEN_ENCRYPTION_KEY),
           token_expires_at: new Date(Date.now() + result.expires_in * 1000).toISOString(),
         })
-        .eq('id', account.id);
+        .eq('id', account.id).eq('is_active', true).eq('updated_at', account.updated_at)
+        .select('id').maybeSingle();
+      if (saved.error || !saved.data) continue;
       refreshed += 1;
       debugLog('cron', 'info', 'token_refresh', 'ok', `Token auto-refreshed for @${account.username ?? account.id}`, {
         accountId: account.id,
@@ -83,17 +87,25 @@ async function handle(request: Request): Promise<Response> {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Keep maintenance running without touching the old delivery backlog.
-  const drain = { paused: true, claimed: 0 };
+  const { data: expired, error: expiryError } = await createServiceClient().rpc('expire_queue_windows');
+  if (expiryError) logger.warn({}, 'Queue expiry check unavailable');
+  const [inbox, drain] = await Promise.all([drainInbox(), processDueJobs(25)]);
+  const { error: heartbeatError } = await createServiceClient().from('queue_heartbeat')
+    .upsert({ id: 1, checked_at: new Date().toISOString() });
+  if (heartbeatError) logger.warn({ err: heartbeatError }, 'Queue heartbeat failed');
   const tokensRefreshed = await refreshExpiringTokens();
 
   const db = createServiceClient();
+  const historyCleanup = await db.from('inbox_messages').delete()
+    .lt('occurred_at', new Date(Date.now() - 30 * 86400000).toISOString());
+  if (historyCleanup.error) logger.warn({}, 'Inbox history cleanup unavailable');
+  await db.from('oauth_used_states').delete().lt('used_at', new Date(Date.now() - 86400000).toISOString());
   const { error: cleanupError } = await db.rpc('cleanup_old_rows');
   if (cleanupError) logger.warn({ err: cleanupError }, 'cleanup_old_rows failed');
 
   return Response.json({
     ok: true,
-    jobs: drain,
+    inbox, jobs: drain, expired: expiryError ? null : expired,
     tokensRefreshed,
     at: new Date().toISOString(),
   });

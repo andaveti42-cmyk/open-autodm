@@ -54,6 +54,7 @@ export async function GET(request: Request): Promise<Response> {
   const user = await getAuthenticatedUser(request);
   if (!user) return unauthorized();
 
+  const admin = user.id === process.env.SETUP_ADMIN_USER_ID;
   const settings = await getMetaSettings();
   const appUrl = getAppUrl(request);
 
@@ -69,7 +70,7 @@ export async function GET(request: Request): Promise<Response> {
   return Response.json({
     configured: !!settings,
     metaAppId: (row?.meta_app_id as string | null) ?? null,
-    webhookVerifyToken: (row?.webhook_verify_token as string | null) ?? null,
+    webhookVerifyToken: admin ? (row?.webhook_verify_token ?? null) : null,
     webhookUrl: `${appUrl}/api/webhook`,
     oauthRedirectUri: `${appUrl}/api/instagram/callback`,
     appUrl,
@@ -81,6 +82,10 @@ export async function POST(request: Request): Promise<Response> {
   const user = await getAuthenticatedUser(request);
   if (!user) return unauthorized();
 
+  if (user.id !== process.env.SETUP_ADMIN_USER_ID) {
+    return Response.json({ error: 'Only the configured setup administrator can update Meta credentials.' }, { status: 403 });
+  }
+  const appUrl = getAppUrl(request);
   let body: unknown;
   try {
     body = await request.json();
@@ -128,7 +133,6 @@ export async function POST(request: Request): Promise<Response> {
       webhookVerifyToken: verifyToken,
     });
 
-    const appUrl = getAppUrl(request);
     return Response.json({
       success: true,
       unchanged,

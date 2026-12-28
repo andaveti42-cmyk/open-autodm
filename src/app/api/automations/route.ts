@@ -17,11 +17,12 @@ const logger = createLogger('api:automations');
 const CreateAutomationSchema = z.object({
   instagramAccountId: z.string().uuid('instagramAccountId must be a UUID'),
   name: z.string().min(1, 'name is required').max(200),
-  type: z.enum(['comment_dm', 'dm_reply', 'story_reply']),
+  type: z.enum(['comment_dm', 'dm_reply', 'story_reply', 'story_mention', 'share_to_story', 'follow']),
   isActive: z.boolean().default(false),
   postId: z.string().nullable().optional(),
   postThumbnailUrl: z.string().nullable().optional(),
   postCaption: z.string().nullable().optional(),
+  dmCooldownMinutes: z.number().int().min(1).max(10080).nullable().optional(),
   keywords: z.array(z.string()).nullable().optional(),
   commentReplyOptions: z.array(z.string()).default([]),
   dmOpeningMessageEnabled: z.boolean().default(true),
@@ -59,7 +60,7 @@ export async function GET(request: Request): Promise<Response> {
   let query = db
     .from('automations')
     .select(`
-      id, name, type, is_active, post_id, post_thumbnail_url, post_caption, keywords,
+      id, name, type, is_active, post_id, post_thumbnail_url, post_caption, keywords, dm_cooldown_minutes,
       comment_reply_options, dm_opening_message_enabled,
       dm_opening_message, dm_opening_message_button_title, dm_opening_message_button_link,
       ask_to_follow_enabled, ask_to_follow_message,
@@ -96,6 +97,9 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: `Validation failed - ${detail}`, details: parsed.error.issues }, { status: 400 });
   }
   const data = parsed.data;
+  if (data.dmCooldownMinutes != null && data.type !== 'dm_reply') {
+    return Response.json({ error: 'Repeat replies require a Direct message rule.' }, {status:400});
+  }
   if (data.isActive) return Response.json({ error: 'Delivery paused. Save as a draft.' }, { status: 409 });
 
   const db = createServiceClient();
@@ -122,6 +126,7 @@ export async function POST(request: Request): Promise<Response> {
       post_id: data.postId ?? null,
       post_thumbnail_url: data.postThumbnailUrl ?? null,
       post_caption: data.postCaption ?? null,
+      dm_cooldown_minutes: data.type === 'dm_reply' ? data.dmCooldownMinutes ?? null : null,
       keywords: data.keywords ?? null,
       comment_reply_options: data.commentReplyOptions,
       dm_opening_message_enabled: data.dmOpeningMessageEnabled,

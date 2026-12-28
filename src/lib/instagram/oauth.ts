@@ -48,19 +48,20 @@ export function instagramRedirectUri(origin: string): string {
 }
 
 export async function signOAuthState(userId: string, redirectUri: string, appId: string): Promise<string> {
-  return new SignJWT({ userId, redirectUri, appId, nonce: randomToken(8) })
+  return new SignJWT({ userId, redirectUri, appId, nonce: randomToken(24) })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('10m')
     .sign(stateSecret());
 }
 
-export async function verifyOAuthState(token: string): Promise<{ userId: string; redirectUri: string; appId: string }> {
-  const { payload } = await jwtVerify(token, stateSecret());
+export async function verifyOAuthState(token: string): Promise<{ userId: string; redirectUri: string; appId: string; nonce: string }> {
+  const { payload } = await jwtVerify(token, stateSecret(), { algorithms: ['HS256'], requiredClaims: ['iat','exp'], maxTokenAge: '10m' });
   if (typeof payload['userId'] !== 'string') throw new Error('Invalid state payload');
-  const { redirectUri, appId } = payload;
+  const { redirectUri, appId, nonce } = payload;
+  if (typeof nonce !== 'string' || nonce.length < 32) throw new Error('Missing nonce');
   if (typeof redirectUri !== 'string' || typeof appId !== 'string') throw new Error('Restart Instagram login');
-  return { userId: payload['userId'], redirectUri, appId };
+  return { userId: payload['userId'], redirectUri, appId, nonce };
 }
 
 // ── OAuth URL + token exchange ──────────────────────────────────────────────
@@ -111,12 +112,14 @@ export async function exchangeCodeForToken(
   form.append('redirect_uri', redirectUri);
   form.append('code', code);
 
-  const res = await fetch(IG_TOKEN_URL, { method: 'POST', body: form, redirect: 'error', cache: 'no-store' });
+  const res = await fetch(IG_TOKEN_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(10000), redirect: 'error', cache: 'no-store' });
   if (!res.ok) {
     const category = exchangeCategory(await res.json().catch(() => null), res.status);
     throw new InstagramExchangeError(category, res.status);
   }
-  return (await res.json()) as IgShortLivedTokenResponse;
+  const data = await res.json();
+  if (typeof data?.access_token !== 'string' || !data.access_token.trim()) throw new Error('Invalid token response');
+  return data as IgShortLivedTokenResponse;
 }
 
 export async function exchangeForLongLivedToken(
@@ -130,16 +133,22 @@ export async function exchangeForLongLivedToken(
     client_secret: appSecret,
     access_token: shortLivedToken,
   });
-  const res = await fetch(`${IG_LONG_LIVED_URL}?${params.toString()}`);
+  const res = await fetch(`${IG_LONG_LIVED_URL}?${params.toString()}`, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000) });
   if (!res.ok) {
     throw new Error('Instagram long-lived token exchange failed (HTTP ' + res.status + ')');
   }
-  return (await res.json()) as IgLongLivedTokenResponse;
+  const data = await res.json();
+  if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
+      !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0 ||
+      !Number.isFinite(new Date(Date.now() + data.expires_in * 1000).getTime())) {
+    throw new Error('Invalid long-lived token response');
+  }
+  return data as IgLongLivedTokenResponse;
 }
 
 export async function getInstagramProfile(accessToken: string): Promise<IgUserProfile> {
   const fields = 'user_id,username,name,profile_picture_url';
-  const res = await fetch(`${IG_GRAPH_BASE}/me?fields=${fields}&access_token=${accessToken}`);
+  const res = await fetch(`${IG_GRAPH_BASE}/me?fields=${fields}`, { headers: { Authorization: 'Bearer ' + accessToken }, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000) });
   if (!res.ok) {
     throw new Error('Instagram profile fetch failed (HTTP ' + res.status + ')');
   }
@@ -149,13 +158,21 @@ export async function getInstagramProfile(accessToken: string): Promise<IgUserPr
 /** Refreshes a still-valid long-lived token for another 60 days. */
 export async function refreshLongLivedToken(
   currentToken: string
-): Promise<{ access_token: string; expires_in: number } | { error: 'invalid' | 'failed'; status: number; body: string }> {
-  const res = await fetch(
-    `${IG_GRAPH_BASE}/refresh_access_token?grant_type=ig_refresh_token&access_token=${currentToken}`
-  );
-  if (!res.ok) {
-    const body = await res.text();
-    return { error: res.status === 400 || res.status === 401 ? 'invalid' : 'failed', status: res.status, body };
+): Promise<{ access_token: string; expires_in: number } | { error: 'invalid' | 'failed'; status: number }> {
+  try {
+    const query = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: currentToken });
+    const res = await fetch(IG_GRAPH_BASE + '/refresh_access_token?' + query, {
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return { error: [400,401].includes(res.status) ? 'invalid' : 'failed', status: res.status };
+    const data = await res.json();
+    if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
+        !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0 ||
+        !Number.isFinite(new Date(Date.now() + data.expires_in * 1000).getTime())) {
+      return { error: 'failed', status: res.status };
+    }
+    return { access_token: data.access_token, expires_in: data.expires_in };
+  } catch {
+    return { error: 'failed', status: 0 };
   }
-  return (await res.json()) as { access_token: string; expires_in: number };
 }

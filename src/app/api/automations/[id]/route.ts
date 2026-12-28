@@ -16,6 +16,7 @@ const logger = createLogger('api:automations:id');
 const UpdateAutomationSchema = z.object({
   is_active: z.boolean().optional(),
   name: z.string().min(1).max(200).optional(),
+  dm_cooldown_minutes: z.number().int().min(1).max(10080).nullable().optional(),
   keywords: z.array(z.string()).nullable().optional(),
   comment_reply_options: z.array(z.string()).optional(),
   dm_opening_message_enabled: z.boolean().optional(),
@@ -57,7 +58,7 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
 
   const { data: existing, error: fetchError } = await db
     .from('automations')
-    .select('id, user_id')
+    .select('id, user_id, type')
     .eq('id', id)
     .eq('user_id', user.id)
     .single();
@@ -65,6 +66,9 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
     return Response.json({ error: 'Automation not found' }, { status: 404 });
   }
 
+  if (parsed.data.dm_cooldown_minutes != null && existing.type !== 'dm_reply') {
+    return Response.json({error:'Repeat replies require a Direct message rule.'}, {status:400});
+  }
   const { data: updated, error: updateError } = await db
     .from('automations')
     .update({ ...parsed.data, updated_at: new Date().toISOString() })

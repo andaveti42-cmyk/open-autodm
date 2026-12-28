@@ -34,11 +34,3 @@ test('Only a signed revocation can invalidate the matching active account',async
   assert.equal((await post(signed)).status,200);
   assert.deepEqual(writes,[{is_active:false,access_token_encrypted:'',token_expires_at:null},['instagram_user_id','17840000000000001'],['is_active',true]]);
 });
-test('Migration hold acknowledges valid events without loading any delivery code',async()=>{
-  const {POST}=route('webhook');
-  const body='{"object":"instagram","entry":[]}';
-  const req=headers=>new Request('https://example.org',{method:'POST',body,headers});
-  assert.equal((await POST(req({}))).status,403);
-  const res=await POST(req({'x-hub-signature-256':'sha256='+sign(body).digest('hex')}));
-  assert.deepEqual(await res.json(),{status:'paused'});
-});

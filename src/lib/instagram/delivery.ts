@@ -1,0 +1,96 @@
+import {prepareButtons} from '@/lib/automation/tracking';
+import { META_RATE_LIMIT_CODES } from '@/lib/instagram/errors';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createServiceClient } from '@/lib/supabase/service';
+import type { JobQueueRow } from '@/lib/types';
+
+const leases = new AsyncLocalStorage<JobQueueRow>();
+export const withDeliveryLease = (job: JobQueueRow, run: () => Promise<void>) => leases.run(job, run);
+
+// Categories are diagnostic only. No HTTP outcome authorizes a second POST.
+export function deliveryCategory(status: number, code?: number): string {
+  if (status >= 500 || status === 408 || code === 1 || code === 2) return 'Unknown delivery outcome';
+  if (code === 368) return 'Policy restriction';
+  if (status === 429 || (code !== undefined && (META_RATE_LIMIT_CODES as readonly number[]).includes(code))) return 'Provider rate limit';
+  if (code === 190 || status === 401) return 'Credential rejected';
+  if (code === 10 || code === 200 || status === 403) return 'Permission denied';
+  if (code === 100) return 'Invalid message parameters';
+  return 'Unknown delivery outcome';
+}
+
+export class DeliveryStop extends Error {}
+export class DeliveryWait extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super('Delivery must wait');
+    this.name = 'RateLimitDelay';
+  }
+}
+
+export function approvedAccounts(): string[] {
+  if (process.env.VERCEL_ENV === 'preview') return [];
+  return (process.env.OUTBOUND_ACCOUNT_IDS ?? '').split(',').map(x => x.trim()).filter(Boolean);
+}
+
+export function allowedAccount(id: string): boolean {
+  return !!id && approvedAccounts().includes(id);
+}
+
+// Sole outbound transport. A timeout, invalid response, or failed DB acknowledgement
+// must never trigger another HTTP request. An unresolved ticket holds the account.
+export async function guardedMessage(igsid: string, token: string, endpoint: string, body: string): Promise<string> {
+  const job = leases.getStore();
+  if (!job?.locked_at || !allowedAccount(job.payload.instagramAccountId) || job.payload.igAccountIgsid !== igsid) {
+    throw new DeliveryStop('No approved account or job lease');
+  }
+  const db = createServiceClient();
+  const prepared=job.job_type==='operator'?{body,links:[]}:prepareButtons(body);
+  body=prepared.body;
+  const { data, error } = await db.rpc(prepared.links.length?'reserve_link_delivery':'reserve_delivery', {
+    ...(prepared.links.length?{p_links:prepared.links}:{}),
+    p_job: job.id, p_lease: job.locked_at, p_igsid: igsid, p_recipient: JSON.parse(body).recipient,
+  });
+  if (error) throw new DeliveryStop('Reservation unconfirmed');
+  if (Number.isSafeInteger(data?.wait) && data.wait > 0) throw new DeliveryWait(data.wait * 1000);
+  if (!data?.ticket || typeof data.ticket !== 'string' || data.blocked) {
+    throw new DeliveryStop(data?.blocked ?? 'Invalid delivery reservation');
+  }
+
+  let messageId: string | null = null;
+  let reason = 'Unknown delivery outcome';
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    });
+    const result = await response.json();
+    if (response.ok && !result?.error && typeof result?.message_id === 'string' && result.message_id.trim()) {
+      messageId = result.message_id;
+    } else {
+      const code = Number.isInteger(result?.error?.code) ? result.error.code : 'unknown';
+      reason = deliveryCategory(response.status, code) + ' · HTTP ' + response.status + ' / code ' + code;
+    }
+  } catch {
+    // Do not log fetch errors containing account data.
+  }
+  try {
+    const ack = await db.rpc('finish_delivery', {
+      p_ticket: data.ticket, p_accepted: !!messageId, p_reason: messageId ? null : reason,
+    });
+    if (ack.error || ack.data !== true) throw new Error();
+  } catch {
+    throw new DeliveryStop('Delivery acknowledgement unavailable. Manual review required.');
+  }
+  if (!messageId) throw new DeliveryStop(reason);
+  // History failures must never cause another HTTP send.
+  try {
+    const message = JSON.parse(body).message;
+    const result = await db.rpc('inbox_record', {
+      p_account: job.payload.instagramAccountId, p_audience: job.payload.triggerUserId,
+      p_mid: messageId, p_at: Date.now(), p_command: 'message',
+      p_direction: job.job_type === 'operator' ? 'operator' : 'outgoing',
+      p_body: message?.text ?? message?.attachment?.payload?.text ?? '[Media]',
+    });
+    if (result.error) console.warn('Inbox history unavailable');
+  } catch { console.warn('Inbox history unavailable'); }
+  return messageId;
+}

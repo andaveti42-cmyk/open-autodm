@@ -1,13 +1,14 @@
 /**
  * GET /api/instagram/callback - Instagram redirects here after consent.
  *
- * Flow (identity comes exclusively from the signed state JWT - CSRF-safe):
+ * Flow (signed single-use state plus authenticated session):
  *   verify state → code → short-lived token → long-lived token (60d)
  *   → fetch profile → AES-256-GCM encrypt token → upsert instagram_accounts
  *   → subscribe account to webhook fields → redirect to /settings
  */
 
 import { getMetaSettings } from '@/lib/settings';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
 import {
   verifyOAuthState,
@@ -47,9 +48,9 @@ export async function GET(request: Request): Promise<Response> {
     return settingsRedirect('instagram_error=invalid_callback');
   }
 
-  let userId: string, redirectUri: string, appId: string;
+  let nonce: string, userId: string, redirectUri: string, appId: string;
   try {
-    ({ userId, redirectUri, appId } = await verifyOAuthState(stateToken));
+    ({ nonce, userId, redirectUri, appId } = await verifyOAuthState(stateToken));
     if (redirectUri !== instagramRedirectUri(appUrl) || url.pathname !== '/api/instagram/callback') {
       return settingsRedirect('instagram_error=callback_changed');
     }
@@ -64,8 +65,13 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   if (appId !== settings.metaAppId) return settingsRedirect('instagram_error=callback_changed');
-  let stage = 'code_exchange';
+  const actor = await getAuthenticatedUser(request);
+  if (!actor || actor.id !== userId) return settingsRedirect('instagram_error=state_mismatch');
+  let stage = 'consume_state';
   try {
+    const claim = await createServiceClient().from('oauth_used_states').insert({ nonce });
+    if (claim.error) return settingsRedirect('instagram_error=state_mismatch');
+    stage = 'code_exchange';
     debugLog('oauth', 'info', 'oauth_exchange', 'processing', 'Exchanging authorization code for tokens', { userId });
     const shortLived = await exchangeCodeForToken(code, settings.metaAppId, settings.metaAppSecret, redirectUri);
     stage = 'token_extension';

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-    Home,
+    Home, Inbox, Workflow,
     Bot,
     ChartNoAxesColumn,
     Settings,
@@ -21,7 +21,9 @@ import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
 const NAV = {
     Workspace: [
         { name: "Dashboard", href: "/dashboard", icon: Home, external: false },
+        { name: "Inbox", href: "/inbox", icon: Inbox, external: false },
         { name: "Automations", href: "/automations", icon: Bot, external: false },
+        { name: "Flow Builder", href: "/flows", icon: Workflow, external: false },
         { name: "Analytics", href: "/analytics", icon: ChartNoAxesColumn, external: false },
     ],
     System: [

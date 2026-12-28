@@ -14,17 +14,12 @@
 
 import { createLogger } from '@/lib/logger';
 import { debugLog } from '@/lib/debugLog';
-import { classifyMetaError } from '@/lib/instagram/errors';
+import { guardedMessage } from '@/lib/instagram/delivery';
 
 const logger = createLogger('instagram');
 
 export const META_API_VERSION = 'v23.0';
 const META_GRAPH_BASE = `https://graph.instagram.com/${META_API_VERSION}`;
-
-interface MetaSendMessageResponse {
-  recipient_id: string;
-  message_id: string;
-}
 
 interface MetaErrorResponse {
   error?: {
@@ -47,26 +42,12 @@ export interface QuickReply {
  * Who receives the message.
  *
  *  - { id }        → general messaging (requires the 24h engagement window)
- *  - { commentId } → a PRIVATE REPLY to a comment. This is Meta's purpose-built
- *    comment-to-DM channel: its own allowance (750 private replies/hour,
- *    separate from the ~200/h messaging cap) and it is valid for 7 days after
- *    the comment. Always prefer this for comment-triggered opening DMs.
+ *  - { commentId } → one private reply, without follow-ups until interaction.
  */
 export type DmRecipient = { id: string } | { commentId: string };
 
 function recipientJson(recipient: DmRecipient): Record<string, string> {
   return 'commentId' in recipient ? { comment_id: recipient.commentId } : { id: recipient.id };
-}
-
-function recipientLabel(recipient: DmRecipient): string {
-  return 'commentId' in recipient ? `comment ${recipient.commentId} (private reply)` : recipient.id;
-}
-
-function throwFromMetaResponse(context: string, status: number, body: MetaErrorResponse): never {
-  const code = body.error?.code;
-  const subcode = body.error?.error_subcode;
-  const message = body.error?.message ?? `Unknown Meta API error (${context}, HTTP ${status})`;
-  throw classifyMetaError(message, code, subcode);
 }
 
 /** Sends a text DM (optionally with a postback button via button template). */
@@ -99,49 +80,11 @@ export async function sendInstagramDm(
     messageBody = { text: messageText };
   }
 
-  const to = recipientLabel(recipient);
-  debugLog('instagram', 'info', 'dm_send_attempt', 'processing', `Sending DM to ${to}`, {
-    igAccountIgsid,
-    recipient: to,
-    hasQuickReply: !!quickReply,
-    messagePreview: messageText.slice(0, 80),
-  });
-
-  const res = await fetch(`${META_GRAPH_BASE}/${igAccountIgsid}/messages?access_token=${accessToken}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recipient: recipientJson(recipient), message: messageBody }),
-  });
-
-  const data = (await res.json()) as MetaSendMessageResponse & MetaErrorResponse;
-
-  if (!res.ok) {
-    logger.error(
-      { igAccountIgsid, recipient: to, status: res.status, metaCode: data.error?.code, metaMessage: data.error?.message },
-      'DM send failed'
-    );
-    debugLog('instagram', 'error', 'dm_send_failed', 'error',
-      `DM to ${to} FAILED - Meta error ${data.error?.code}: ${data.error?.message ?? 'unknown'}`,
-      { igAccountIgsid, recipient: to, httpStatus: res.status, metaErrorCode: data.error?.code, fbtrace_id: data.error?.fbtrace_id });
-    throwFromMetaResponse('sendInstagramDm', res.status, data);
-  }
-
-  debugLog('instagram', 'info', 'dm_sent', 'ok', `DM sent to ${to} - messageId=${data.message_id}`, {
-    igAccountIgsid,
-    recipient: to,
-    messageId: data.message_id,
-  });
-  return data.message_id;
+  return guardedMessage(igAccountIgsid, accessToken, META_GRAPH_BASE + '/' + igAccountIgsid + '/messages',
+    JSON.stringify({ recipient: recipientJson(recipient), message: messageBody }));
 }
 
-/**
- * Sends a DM as a button template with a single tappable web_url LINK button -
- * far cleaner than pasting a raw URL into the text.
- *
- * IMPORTANT (learned from production tools): Meta occasionally rejects button
- * templates for certain recipients/URL combinations. Callers should catch
- * MetaApiError and fall back to sendInstagramDm with the link inline.
- */
+/** Send one link button. A rejected template requires review. */
 export async function sendInstagramLinkButtonDm(
   igAccountIgsid: string,
   recipient: DmRecipient,
@@ -150,7 +93,7 @@ export async function sendInstagramLinkButtonDm(
   url: string,
   accessToken: string
 ): Promise<string> {
-  const to = recipientLabel(recipient);
+
   const body = {
     recipient: recipientJson(recipient),
     message: {
@@ -165,56 +108,8 @@ export async function sendInstagramLinkButtonDm(
     },
   };
 
-  debugLog('instagram', 'info', 'link_button_dm_attempt', 'processing', `Sending link-button DM to ${to}`, {
-    igAccountIgsid,
-    recipient: to,
-    buttonTitle,
-  });
-
-  const res = await fetch(`${META_GRAPH_BASE}/${igAccountIgsid}/messages?access_token=${accessToken}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  const data = (await res.json()) as MetaSendMessageResponse & MetaErrorResponse;
-  if (!res.ok) {
-    debugLog('instagram', 'warn', 'link_button_dm_failed', 'error',
-      `Link-button DM to ${to} rejected - ${data.error?.code}: ${data.error?.message ?? 'unknown'} (caller falls back to inline link)`,
-      { igAccountIgsid, recipient: to, httpStatus: res.status, metaErrorCode: data.error?.code });
-    throwFromMetaResponse('sendInstagramLinkButtonDm', res.status, data);
-  }
-
-  debugLog('instagram', 'info', 'link_button_dm_sent', 'ok', `Link-button DM sent to ${to} - messageId=${data.message_id}`, {
-    igAccountIgsid,
-    recipient: to,
-    messageId: data.message_id,
-  });
-  return data.message_id;
-}
-
-/** Posts a public reply to a comment. Non-fatal - DM still sends on failure. */
-export async function replyToComment(commentId: string, replyText: string, accessToken: string): Promise<void> {
-  debugLog('instagram', 'info', 'comment_reply_attempt', 'processing', `Replying to comment ${commentId}`, {
-    commentId,
-    replyPreview: replyText.slice(0, 80),
-  });
-
-  const res = await fetch(`${META_GRAPH_BASE}/${commentId}/replies`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: replyText, access_token: accessToken }),
-  });
-
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as MetaErrorResponse;
-    logger.warn({ commentId, status: res.status, metaCode: body.error?.code }, 'Comment reply failed - continuing');
-    debugLog('instagram', 'warn', 'comment_reply_failed', 'error',
-      `Comment reply to ${commentId} failed - ${body.error?.code}: ${body.error?.message ?? 'unknown'} (DM will still send)`,
-      { commentId, httpStatus: res.status });
-  } else {
-    debugLog('instagram', 'info', 'comment_reply_sent', 'ok', `Public reply posted to comment ${commentId}`, { commentId });
-  }
+  return guardedMessage(igAccountIgsid, accessToken, META_GRAPH_BASE + '/' + igAccountIgsid + '/messages',
+    JSON.stringify(body));
 }
 
 /** Sends the ask-to-follow generic template (Visit Profile + confirm postback). */
@@ -262,25 +157,8 @@ export async function sendAskToFollowDm(
     },
   };
 
-  const res = await fetch(`${META_GRAPH_BASE}/${igAccountIgsid}/messages?access_token=${accessToken}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  const data = (await res.json()) as MetaSendMessageResponse & MetaErrorResponse;
-  if (!res.ok) {
-    debugLog('instagram', 'error', 'ask_follow_dm_failed', 'error',
-      `Ask-to-follow DM to ${recipientIgsid} FAILED - ${data.error?.code}: ${data.error?.message ?? 'unknown'}`,
-      { igAccountIgsid, recipientIgsid, httpStatus: res.status });
-    throwFromMetaResponse('sendAskToFollowDm', res.status, data);
-  }
-  debugLog('instagram', 'info', 'ask_follow_dm_sent', 'ok', `Ask-to-follow DM sent to ${recipientIgsid}`, {
-    igAccountIgsid,
-    recipientIgsid,
-    messageId: data.message_id,
-  });
-  return data.message_id;
+  return guardedMessage(igAccountIgsid, accessToken, META_GRAPH_BASE + '/' + igAccountIgsid + '/messages',
+    JSON.stringify(body));
 }
 
 /** Sends a card (generic template) DM with image/title/subtitle/URL buttons. */
@@ -303,28 +181,11 @@ export async function sendInstagramCardDm(
     }));
   }
 
-  const res = await fetch(`${META_GRAPH_BASE}/${igAccountIgsid}/messages?access_token=${accessToken}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return guardedMessage(igAccountIgsid, accessToken, META_GRAPH_BASE + '/' + igAccountIgsid + '/messages',
+    JSON.stringify({
       recipient: { id: recipientIgsid },
       message: { attachment: { type: 'template', payload: { template_type: 'generic', elements: [element] } } },
-    }),
-  });
-
-  const data = (await res.json()) as MetaSendMessageResponse & MetaErrorResponse;
-  if (!res.ok) {
-    debugLog('instagram', 'error', 'card_dm_failed', 'error',
-      `Card DM to ${recipientIgsid} FAILED - ${data.error?.code}: ${data.error?.message ?? 'unknown'}`,
-      { igAccountIgsid, recipientIgsid, httpStatus: res.status });
-    throwFromMetaResponse('sendInstagramCardDm', res.status, data);
-  }
-  debugLog('instagram', 'info', 'card_dm_sent', 'ok', `Card DM sent to ${recipientIgsid}`, {
-    igAccountIgsid,
-    recipientIgsid,
-    messageId: data.message_id,
-  });
-  return data.message_id;
+    }));
 }
 
 /**
@@ -417,6 +278,10 @@ export async function getSubscribedFields(igUserId: string, accessToken: string)
     parsed = JSON.parse(raw) as SubscribedAppsResponse;
   } catch {
     /* ignore */
+  }
+  // Never attribute a different app's subscriptions to this connection.
+  if (Array.isArray(parsed.data) && parsed.data.length > 1) {
+    return {ok:false,fields:[],raw:'Multiple subscribed apps returned. Verify fields in Meta App Dashboard.'};
   }
   const fields = parsed.data?.[0]?.subscribed_fields ?? parsed.subscribed_fields ?? [];
   return { ok: true, fields, raw };

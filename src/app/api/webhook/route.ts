@@ -1,9 +1,22 @@
-// Receive-only migration. Keep Meta verification working, but never enqueue
-// signed events from this period for later delivery.
+/**
+ * Meta webhook endpoint.
+ *
+ * GET  → subscription verification challenge (Meta portal setup)
+ * POST → live events (comments, DMs, postbacks)
+ *
+ * Non-negotiable contract with Meta:
+ *  1. HMAC-SHA256 signature verified over the RAW body BEFORE any processing.
+ *  2. Persist signed events before acknowledgement. Route them in after().
+ */
+
+import { after } from 'next/server';
 import { getMetaSettings } from '@/lib/settings';
 import { hmacSha256Hex, safeCompare } from '@/lib/crypto';
+import { drainInbox, persistWebhook } from '@/lib/automation/inbox';
+import { processDueJobs } from '@/lib/automation/engine';
 import { createLogger } from '@/lib/logger';
 import { debugLog } from '@/lib/debugLog';
+import type { MetaWebhookBody } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,7 +33,7 @@ export async function GET(request: Request): Promise<Response> {
 
   const settings = await getMetaSettings();
 
-  if (mode === 'subscribe' && settings && verifyToken === settings.webhookVerifyToken) {
+  if (mode === 'subscribe' && settings && verifyToken && challenge && safeCompare(verifyToken, settings.webhookVerifyToken)) {
     debugLog('webhook', 'info', 'webhook_verify', 'ok', 'Meta webhook verification successful', {});
     return new Response(challenge ?? '', { status: 200 });
   }
@@ -35,7 +48,7 @@ export async function GET(request: Request): Promise<Response> {
 // ── POST /api/webhook - live events ─────────────────────────────────────────
 export async function POST(request: Request): Promise<Response> {
   const signature = request.headers.get('x-hub-signature-256');
-  const rawBody = await request.text();
+  const rawBody = Buffer.from(await request.arrayBuffer());
 
   debugLog('webhook', 'info', 'webhook_received', 'processing', 'POST /api/webhook received from Meta', {
     hasSignature: !!signature,
@@ -60,7 +73,7 @@ export async function POST(request: Request): Promise<Response> {
   const signingSecrets = [settings.metaAppSecret, settings.metaFbAppSecret].filter(
     (s): s is string => Boolean(s)
   );
-  const bodyBuffer = Buffer.from(rawBody, 'utf8');
+  const bodyBuffer = rawBody;
   const signatureValid = signingSecrets.some((secret) =>
     safeCompare(signature, `sha256=${hmacSha256Hex(secret, bodyBuffer)}`)
   );
@@ -75,5 +88,34 @@ export async function POST(request: Request): Promise<Response> {
 
   debugLog('webhook', 'info', 'signature_check', 'ok', 'HMAC-SHA256 signature verified', {});
 
-  return Response.json({ status: 'paused' });
+  let body: MetaWebhookBody;
+  try {
+    body = JSON.parse(rawBody.toString('utf8')) as MetaWebhookBody;
+  } catch {
+    // Signed but unparseable - acknowledge so Meta doesn't retry forever.
+    return Response.json({ status: 'ignored' }, { status: 200 });
+  }
+
+  if (body?.object !== 'instagram' || !Array.isArray(body.entry)) {
+    return Response.json({ status: 'ignored' });
+  }
+  let receipt: string;
+  try {
+    receipt = await persistWebhook(body);
+  } catch {
+    logger.error({}, 'Webhook storage unavailable');
+    return Response.json({ status: 'unavailable' }, { status: 503 });
+  }
+  after(async () => {
+    try {
+      await drainInbox(receipt);
+      await processDueJobs(5);
+    } catch (err) {
+      logger.error({ err }, 'Webhook background processing failed (200 already sent)');
+      debugLog('webhook', 'error', 'payload_processing', 'error',
+        `Unhandled error during background processing: ${err instanceof Error ? err.message : String(err)}`, {});
+    }
+  });
+
+  return Response.json({ status: 'ok' }, { status: 200 });
 }

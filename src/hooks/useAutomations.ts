@@ -7,11 +7,12 @@ import { createBrowserClient } from '@/lib/supabase';
 export interface AutomationFromDB {
   id: string;
   name: string;
-  type: 'comment_dm' | 'dm_reply' | 'story_reply';
+  type: 'comment_dm' | 'dm_reply' | 'story_reply' | 'story_mention' | 'share_to_story' | 'follow';
   is_active: boolean;
   post_id: string | null;
   post_thumbnail_url: string | null;
   post_caption: string | null;
+  dm_cooldown_minutes?: number | null;
   keywords: string[] | null;
   comment_reply_options: string[];
   dm_opening_message_enabled: boolean;
@@ -49,11 +50,12 @@ export interface DMResponse {
 export interface CreateAutomationPayload {
   instagramAccountId: string;
   name: string;
-  type: 'comment_dm' | 'dm_reply' | 'story_reply';
+  type: 'comment_dm' | 'dm_reply' | 'story_reply' | 'story_mention' | 'share_to_story' | 'follow';
   isActive?: boolean;
   postId?: string | null;
   postThumbnailUrl?: string | null;
   postCaption?: string | null;
+  dmCooldownMinutes?: number | null;
   keywords?: string[] | null;
   commentReplyOptions?: string[];
   dmOpeningMessageEnabled?: boolean;
@@ -68,6 +70,7 @@ export interface CreateAutomationPayload {
 }
 
 export interface UpdateAutomationPayload {
+  dm_cooldown_minutes?: number | null;
   is_active?: boolean;
   name?: string;
   keywords?: string[] | null;

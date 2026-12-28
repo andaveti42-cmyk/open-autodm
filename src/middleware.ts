@@ -37,6 +37,8 @@ export async function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
   const isProtectedRoute =
+    pathname.startsWith('/flows') ||
+    pathname.startsWith('/inbox') ||
     pathname.startsWith('/dashboard') ||
     pathname.startsWith('/automations') ||
     pathname.startsWith('/settings') ||

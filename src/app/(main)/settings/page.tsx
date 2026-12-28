@@ -349,6 +349,9 @@ function SettingsContent() {
                                                     <span className="font-bold">{subStatus[account.id]?.hasMessages ? "✓ messages" : "✗ messages"}</span>
                                                 </div>
                                                 <div className="text-muted-foreground text-[10px]">
+                                                    {(["share_to_story", "follow"] as const).map(field => (
+                                                        <div key={field}>{field === "follow" ? "Follow to DM" : "Share to DM"} · {subStatus[account.id]?.subscribedFields.includes(field) ? "Subscribed" : "No subscription reported"} · Draft only</div>
+                                                    ))}
                                                     {subStatus[account.id]?.subscribedFields.join(", ") || "none"}
                                                 </div>
                                                 {(!subStatus[account.id]?.hasComments || !subStatus[account.id]?.hasMessages) && (
@@ -384,3 +387,4 @@ function SettingsContent() {
         </div>
     );
 }
+

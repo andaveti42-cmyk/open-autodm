@@ -5,9 +5,11 @@ const fs=require('node:fs');
 const origin='https://example.org';
 const callback=origin+'/api/instagram/callback';
 const mockSettings={metaAppId:'123',metaAppSecret:'fixture-only'};
-function setup({owner='me',subscription=true,denied=false}={}) {
+function setup({owner='me',actor='me',subscription=true,denied=false}={}) {
   const writes=[], calls=[], logs=[];
+  const used=new Set();
   const db={
+    insert({nonce}){if(used.has(nonce))return {error:true};used.add(nonce);return {};},
     from(){return this},select(){return this},eq(){return this},
     upsert(){return {}},maybeSingle(){return {data:{user_id:owner}}},
     update(values){writes.push(values);return this},single(){return {}}
@@ -17,7 +19,7 @@ function setup({owner='me',subscription=true,denied=false}={}) {
     '@/lib/env':{getEnv:()=>({TOKEN_ENCRYPTION_KEY:'9'.repeat(64)}),getAppUrl:()=>origin+'/'},
     '@/lib/crypto':{randomToken:()=>require('node:crypto').randomUUID(),encrypt:()=>'<encrypted>'},
     '@/lib/settings':{getMetaSettings:async()=>mockSettings},
-    '@/lib/auth':{getAuthenticatedUser:async()=>({id:'me'})},
+    '@/lib/auth':{getAuthenticatedUser:async()=>actor ? {id:actor} : null},
     '@/lib/supabase/service':{createServiceClient:()=>db},
     '@/lib/logger':{createLogger:()=>({error:(...args)=>logs.push(args),info(){},warn(){}})},
     '@/lib/debugLog':{debugLog:(...args)=>logs.push(args)},
@@ -101,8 +103,12 @@ test('same-app secret updates preserve webhook credentials and identical inputs 
     '@/lib/settings':{getMetaSettings:async fresh=>{assert.equal(fresh,true);return {metaAppSecret:ig,metaFbAppSecret:fb}},saveMetaSettings:async input=>saved.push(input)}
   };
   const source=fs.readFileSync('src/app/api/setup/route.ts','utf8');
-  new Function('exports','require',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(out,k=>mocks[k]);
+  const env={SETUP_ADMIN_USER_ID:'me'};
+  new Function('exports','require','process',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(out,k=>mocks[k],{env});
   const post=metaAppSecret=>out.POST(new Request(origin+'/api/setup',{method:'POST',body:JSON.stringify({metaAppId:'123456',metaAppSecret})}));
+  env.SETUP_ADMIN_USER_ID='other';
+  assert.equal((await post(ig)).status,403);
+  env.SETUP_ADMIN_USER_ID='me';
   assert.equal((await (await post(ig)).json()).unchanged,true);
   assert.equal((await post(fb)).status,400);
   assert.equal(saved.length,0);
@@ -113,4 +119,23 @@ test('same-app secret updates preserve webhook credentials and identical inputs 
   failed=true;
   assert.equal((await post(next)).status,503);
   assert.equal(saved.length,1);
+});
+
+test('callback requires matching session and consumes its state once',async()=>{
+  for(const actor of [null,'other']){
+    const f=setup({actor});
+    const state=await f.oauth.signOAuthState('me',callback,'123');
+    assert.equal((await f.complete(state)).search,'?instagram_error=state_mismatch');
+    assert.equal(f.calls.length,0);
+  }
+  const f=setup();
+  const state=(await f.start()).searchParams.get('state');
+  const results=await Promise.all([f.complete(state),f.complete(state)]);
+  assert.deepEqual(results.map(r=>r.search).sort(),['?instagram_connected=true','?instagram_error=state_mismatch']);
+  assert.equal(f.writes.length,1);
+});
+
+test('refresh rejects errors without retaining raw provider response',async()=>{
+  const f=setup({denied:true});
+  assert.deepEqual(await f.oauth.refreshLongLivedToken('fixture'),{error:'invalid',status:400});
 });

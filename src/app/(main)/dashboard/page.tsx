@@ -1,5 +1,6 @@
 "use client";
 
+import { QueueStatus } from '@/components/dashboard/QueueStatus';
 import Link from "next/link";
 import { Bot, Send, Instagram, Wrench, CheckCircle2, Circle, ArrowRight, Plus } from "lucide-react";
 import { useAutomations } from "@/hooks/useAutomations";
@@ -27,7 +28,7 @@ export default function DashboardPage() {
 
     const stats = [
         { label: "Active automations", value: String(activeCount), icon: Bot },
-        { label: "DMs delivered", value: totalDms.toLocaleString(), icon: Send },
+        { label: "Automation runs", value: totalDms.toLocaleString(), icon: Send },
         { label: "Contacts captured", value: String(contacts?.length ?? 0), icon: Instagram },
     ];
 
@@ -53,11 +54,6 @@ export default function DashboardPage() {
                 </Link>
             </div>
 
-            <section role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-                <h2 className="font-semibold">Automatic sending is paused for all accounts</h2>
-                <p className="mt-1">Instagram login and webhook verification are available. New events will not be queued. Existing jobs will not run during the migration.</p>
-            </section>
-
             {/* Stats */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {stats.map((stat) => (
@@ -71,6 +67,8 @@ export default function DashboardPage() {
                 ))}
             </div>
 
+            {accountId && <QueueStatus key={accountId} accountId={accountId} />}
+
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3">
 
                 {/* Getting started */}
@@ -78,7 +76,7 @@ export default function DashboardPage() {
                     <h2 className="text-[14px] font-heading font-semibold text-foreground">Getting started</h2>
                     <p className="text-[13px] text-muted-foreground mt-0.5 mb-4">
                         {allDone
-                            ? "Setup complete. Automatic sending remains paused."
+                            ? "Setup complete. Check the message queue for delivery status."
                             : "Four steps between you and a working automation."}
                     </p>
                     <div className="space-y-1.5">
@@ -117,7 +115,7 @@ export default function DashboardPage() {
                         {[
                             { label: "Meta app", ok: !!setup?.configured, detail: setup?.configured ? "Configured" : "Pending" },
                             { label: "Instagram", ok: !!connectedAccount, detail: connectedAccount ? `@${connectedAccount.username}` : "Not connected" },
-                            { label: "Engine", ok: false, detail: "Paused" },
+                            { label: "Engine", ok: activeCount > 0, detail: activeCount > 0 ? `${activeCount} live` : "Idle" },
                         ].map((row) => (
                             <div key={row.label} className="flex items-center justify-between h-10 px-3 rounded-lg bg-muted/40">
                                 <div className="flex items-center gap-2.5">

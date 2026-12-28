@@ -10,6 +10,8 @@ const ts = require('typescript');
 function sourceLoader(stubs = {}, globals = {}) {
   const cache = new Map();
   function load(name) {
+    if (name === 'node:crypto' || name === 'node:async_hooks') return require(name);
+    if (name === '@/lib/supabase/service' && !stubs[name]) return { createServiceClient() { throw Error('Unexpected DB access'); } };
     if (Object.hasOwn(stubs, name)) return stubs[name];
     if (!name.startsWith('@/')) throw new Error(`Unexpected dependency: ${name}`);
     if (cache.has(name)) return cache.get(name).exports;
@@ -21,7 +23,7 @@ function sourceLoader(stubs = {}, globals = {}) {
     const module = { exports: {} };
     cache.set(name, module);
     vm.runInNewContext(output, {
-      module, exports: module.exports, require: load, console,
+      module, exports: module.exports, require: load, console, AbortSignal, process: {env: { OUTBOUND_ACCOUNT_IDS: "account" }},
       setTimeout: (fn) => { fn(); return 0; }, ...globals,
     }, { filename });
     return module.exports;
@@ -33,13 +35,17 @@ function memoryDb(tables = {}, failure = () => null) {
   const operations = [];
   return {
     tables, operations,
-    rpc: async () => ({ data: [{ allowed: true, current_count: 1 }], error: null }),
+    rpc: async name => ({ data: name === 'inbox_record' ? true : [{ allowed: true, current_count: 1 }], error: null }),
     from(table) {
       tables[table] ??= [];
       let action = 'select', values, single = false;
       const filters = [];
+      let sortKey, maxRows, upper;
       const query = {
         select() { return query; },
+        order(key) { sortKey=key; return query; },
+        limit(n) { maxRows=n; return query; },
+        lte(key,value) { upper=[key,value]; return query; },
         eq(key, value) { filters.push([key, value]); return query; },
         insert(input) { action = 'insert'; values = input; return query; },
         upsert(input) { action = 'upsert'; values = input; return query; },
@@ -53,6 +59,9 @@ function memoryDb(tables = {}, failure = () => null) {
             const error = failure(table, action);
             if (error) return { data: null, error };
             let rows = tables[table].filter(row => filters.every(([k, v]) => row[k] === v));
+            if (upper) rows=rows.filter(row=>row[upper[0]]<=upper[1]);
+            if (sortKey) rows.sort((a,b)=>Date.parse(b[sortKey])-Date.parse(a[sortKey]));
+            if (maxRows) rows=rows.slice(0,maxRows);
             if (action === 'insert' || action === 'upsert') {
               rows = (Array.isArray(values) ? values : [values]).map(row => ({ id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', ...row }));
               tables[table].push(...rows);
@@ -77,7 +86,7 @@ function fixture(options = {}) {
     ...options.payload,
   };
   const automation = {
-    id: 'automation', type: 'comment_dm', is_active: true, instagram_account_id: 'account',
+    id: 'automation', keywords: ['link'], type: 'comment_dm', is_active: true, instagram_account_id: 'account',
     comment_reply_options: [], dm_opening_message_enabled: true,
     dm_opening_message: 'Hey {{username}}!', dm_opening_message_button_title: 'Send me the link',
     dm_opening_message_button_link: null, ask_to_follow_enabled: false,
@@ -91,7 +100,7 @@ function fixture(options = {}) {
   };
   const db = memoryDb({
     automations: [automation],
-    instagram_accounts: [{ id: 'account', instagram_user_id: 'business', is_active: true }],
+    instagram_accounts: [{ id: 'account', instagram_user_id: 'business', is_active: true, delivery_since: '2026-01-01' }],
     automation_sessions: options.follow ? [session] : [],
   }, options.failure);
   const sends = [], events = [];
@@ -99,20 +108,21 @@ function fixture(options = {}) {
   const api = {};
   for (const name of ['sendInstagramDm', 'sendInstagramLinkButtonDm', 'sendInstagramCardDm', 'sendAskToFollowDm']) {
     api[name] = async (...args) => {
+      if (options.beforeSend) options.beforeSend(load);
       sends.push({ name, args });
       const code = options.sendError?.(name, sends.length);
-      if (code) throw load('@/lib/instagram/errors').classifyMetaError('Simulated Meta failure', code, undefined);
+      if (code) throw new (load('@/lib/instagram/delivery').DeliveryStop)('Meta ' + code);
       return 'message';
     };
   }
-  api.replyToComment = async () => {};
+  api.replyToComment = async () => { assert.fail('No public replies allowed'); };
   api.getAudienceProfile = async () => ({ username: 'alice', followsBusiness: options.follows ?? true });
   load = sourceLoader({
     '@/lib/supabase/service': { createServiceClient: () => db },
     '@/lib/env': { getEnv: () => ({}) },
     '@/lib/crypto': { decrypt: () => '' },
     '@/lib/logger': { createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) },
-    '@/lib/debugLog': { debugLog: (...args) => events.push(args) },
+    '@/lib/debugLog': { debugLog: (...args) => events.push(args), accountDebugLog: () => (...args) => events.push(args) },
     '@/lib/automation/contacts': { updateContactProfile() {}, recordContactInteraction() {} },
     '@/lib/instagram/api': api,
   });
@@ -128,39 +138,22 @@ test('all username spellings, repeated calls, missing handles and ordinary white
   assert.equal(renderTemplate('  Keep  spacing  ', null), '  Keep  spacing  ');
 });
 
-for (const code of [1, 2]) {
-  test(`opening Meta ${code}: one send, preserved session, no resend on repeat job`, async () => {
+for (const code of [1, 2, 190]) {
+  test('opening rejected or unconfirmed ' + code + ' preserves button without recording delivery', async () => {
     const f = fixture({ sendError: () => code });
-    const worker = f.load('@/lib/automation/processJob');
-    await worker.processAutoDmJob(f.payload, 1);
-    await worker.processAutoDmJob(f.payload, 2);
+    await assert.rejects(f.load('@/lib/automation/processJob').processAutoDmJob(f.payload, 1), /Meta/);
     assert.equal(f.sends.length, 1);
-    assert.equal(f.sends[0].args[2], 'Hey @alice!');
     assert.equal(f.db.tables.automation_sessions.length, 1);
-    assert.equal(f.db.tables.dm_sent_log.length, 1);
-    assert.equal(f.db.operations.some(op => op.action === 'delete'), false);
+    assert.equal(f.db.tables.dm_sent_log.length, 0);
   });
-  test(`follow-up Meta ${code}: no inline resend; session completes`, async () => {
-    const f = fixture({ follow: true, sendError: () => code });
-    await f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload);
+  for (const ask of [true,false]) test('unconfirmed ' + code + ' does not advance follow-up, ask=' + ask, async () => {
+    const f = fixture({ follow: true, follows: false, automation: { ask_to_follow_enabled: ask }, sendError: () => code });
+    await assert.rejects(f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload), /Meta/);
     assert.equal(f.sends.length, 1);
-    assert.equal(f.session.completed, true);
-  });
-  test(`ask-to-follow Meta ${code}: keep step 2 so delivered confirmation button works`, async () => {
-    const f = fixture({ follow: true, follows: false, automation: { ask_to_follow_enabled: true }, sendError: () => code });
-    await f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload);
-    assert.equal(f.sends.length, 1);
-    assert.equal(f.session.current_step, 2);
     assert.equal(f.session.completed, false);
+    assert.equal(f.session.current_step, 1);
   });
 }
-
-test('definitive opening failure cleans orphan session and propagates', async () => {
-  const f = fixture({ sendError: () => 190 });
-  await assert.rejects(f.load('@/lib/automation/processJob').processAutoDmJob(f.payload, 1));
-  assert.equal(f.db.tables.automation_sessions.length, 0);
-  assert.equal(f.db.tables.dm_sent_log.length, 0);
-});
 
 test('session creation error never degrades into an opening DM without a working button', async () => {
   const f = fixture({ failure: (table, action) => table === 'automation_sessions' && action === 'insert' ? { code: 'XX000', message: 'unavailable' } : null });
@@ -197,12 +190,10 @@ for (const code of [4, 17, 32, 613, 190, 10, 200, 368]) {
   });
 }
 
-test('code 100 template rejection uses exactly one inline fallback', async () => {
-  const f = fixture({ follow: true, sendError: name => name === 'sendInstagramLinkButtonDm' ? 100 : null });
-  await f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload);
-  assert.equal(f.sends.length, 2);
-  assert.equal(f.sends[1].name, 'sendInstagramDm');
-  assert.match(f.sends[1].args[2], /https:\/\/example.com/);
+test('code 100 is held for review without a second HTTP request', async () => {
+  const f = fixture({ follow: true, sendError: () => 100 });
+  await assert.rejects(f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload), /Meta/);
+  assert.equal(f.sends.length, 1);
 });
 
 for (const session of [{ audience_ig_user_id: 'other' }, { instagram_account_id: 'other' }, { automation_id: 'other' }]) {
@@ -217,6 +208,13 @@ test('session read error is retried rather than marked done as a missing session
   const f = fixture({ follow: true, failure: (table, action) => table === 'automation_sessions' && action === 'select' ? { message: 'unavailable' } : null });
   await assert.rejects(f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload), /Session lookup failed/);
   assert.equal(f.sends.length, 0);
+});
+
+test('temporary automation read error preserves the session and retries the requested link', async () => {
+  const f = fixture({ follow: true, failure: (table, action) => table === 'automations' && action === 'select' ? { message: 'temporary database error' } : null });
+  await assert.rejects(f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload), /Follow-up automation lookup failed/);
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.session.completed, false);
 });
 
 test('null comment fields do not crash the webhook batch', async () => {
@@ -245,10 +243,10 @@ test('webhook will not enqueue another audience member\'s session button', async
   assert.equal(f.db.tables.job_queue?.length ?? 0, 0);
 });
 
-test('comment -> ambiguous opening -> button tap -> link-only follow-up routes end to end', async () => {
+test('comment -> private opening -> button tap -> link-only follow-up routes end to end', async () => {
   const f = fixture({
     automation: { dm_responses: [{ id: 'link', type: 'text', content: '', buttonLink: 'https://example.com/guide' }] },
-    sendError: (_name, count) => count === 1 ? 1 : null,
+
   });
   const webhook = f.load('@/lib/automation/processWebhook');
   const worker = f.load('@/lib/automation/processJob');
@@ -280,7 +278,7 @@ test('queue drains claim one at a time and leave remaining jobs unclaimed at the
     '@/lib/logger': { createLogger: () => ({ info() {} }) },
     '@/lib/debugLog': { debugLog() {} },
     '@/lib/automation/queue': {
-      claimDueJobs: async limit => { assert.equal(limit, 1); claimed++; return [{ id: String(claimed), job_type: 'auto_dm', payload: {}, attempts: 0 }]; },
+      claimDueJobs: async limit => { assert.equal(limit, 1); claimed++; return [{ id: String(claimed), job_type: 'auto_dm', payload: {triggerTimestamp:0}, attempts: 0 }]; },
       markJobDone: async () => {},
     },
     '@/lib/automation/processJob': { processAutoDmJob: async () => { now += 21000; } },
@@ -288,4 +286,709 @@ test('queue drains claim one at a time and leave remaining jobs unclaimed at the
   const result = await load('@/lib/automation/engine').processDueJobs(25);
   assert.equal(result.claimed, 2);
   assert.equal(result.done, 2);
+});
+
+const pair = [{ id: 'a', type: 'text', content: 'First' }, { id: 'b', type: 'text', content: 'Second' }];
+
+test('follow-up resumes at the unsent response after reaching the hourly limit', async () => {
+  let calls = 0;
+  const f = fixture({ follow: true, automation: { dm_responses: pair }, beforeSend(load) {
+    if (++calls === 2) throw new (load('@/lib/instagram/delivery').DeliveryWait)(60000);
+  } });
+  const run = () => f.load('@/lib/automation/processJob').processFollowUpDmJob(f.payload);
+  await assert.rejects(run(), { name: 'RateLimitDelay' });
+  assert.equal(f.session.response_cursor, 1);
+  f.db.tables.automations[0].dm_responses = [...pair].reverse();
+  await run();
+  assert.deepEqual(f.sends.map(s => s.args[2]), ['First', 'Second']);
+  assert.equal(f.session.completed, true);
+});
+
+function leased(f, attempts = 0) {
+  const job = { id: 'j', job_type: 'auto_dm', payload: f.payload, attempts, max_attempts: 3,
+    status: 'processing', locked_at: 'lease' };
+  f.db.tables.job_queue = [job];
+  return job;
+}
+
+test('one-step delivery resumes after a limit without repeating the opening or first response', async () => {
+  let calls = 0;
+  const f = fixture({ payload: { triggerType: 'dm' }, automation: { dm_opening_message_button_title: '', dm_responses: pair },
+    beforeSend(load) { if (++calls === 3) throw new (load('@/lib/instagram/delivery').DeliveryWait)(60000); } });
+  const job = leased(f);
+  const run = () => f.load('@/lib/automation/processJob').processAutoDmJob(job.payload, 1, job);
+  await assert.rejects(run(), { name: 'RateLimitDelay' });
+  assert.equal(job.payload.remainingResponses.length, 1);
+  await run();
+  assert.equal(f.sends.length, 3);
+  assert.deepEqual(f.sends.slice(1).map(s => s.args[2]), ['First', 'Second']);
+});
+
+test('stale lease cannot finish a reclaimed job', async () => {
+  const f = fixture(), job = leased(f);
+  await assert.rejects(f.load('@/lib/automation/queue').markJobDone({ ...job, locked_at: 'old' }), /lease/);
+  assert.equal(job.status, 'processing');
+});
+
+test('failed claim surfaces as an error instead of an empty queue', async () => {
+  const f = fixture();
+  f.db.rpc = async () => ({ error: { message: 'offline' } });
+  await assert.rejects(f.load('@/lib/automation/queue').claimDueJobs(1), /claim failed/);
+});
+
+test('exhausted jobs count as failed', async () => {
+  const f = fixture(), job = leased(f, 2);
+  f.db.rpc = async () => ({ data: [job] });
+  const from = memoryDb(f.db.tables).from;
+  f.db.from = table => { if (table !== 'job_queue') throw Error('offline'); return from(table); };
+  const result = await f.load('@/lib/automation/engine').processDueJobs(1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.rescheduled, 0);
+  assert.equal(job.attempts, 3);
+  assert.equal(job.status, 'failed');
+});
+
+test('storage failure does not acknowledge a signed webhook', async () => {
+  const load = sourceLoader({
+    'next/server': { after() { assert.fail('must not schedule'); } },
+    '@/lib/settings': { getMetaSettings: async () => ({ metaAppSecret: 'test' }) },
+    '@/lib/crypto': { safeCompare: () => true, hmacSha256Hex: () => 'test' },
+    '@/lib/automation/inbox': { persistWebhook: async () => { throw Error('offline'); } },
+    '@/lib/automation/engine': {}, '@/lib/logger': { createLogger: () => ({ error() {} }) },
+    '@/lib/debugLog': { debugLog() {} },
+  }, { Response, Buffer });
+  const response = await load('@/app/api/webhook/route').POST(new Request('http://localhost/', {
+    method: 'POST', headers: { 'x-hub-signature-256': 'test' }, body: '{"object":"instagram","entry":[]}',
+  }));
+  assert.equal(response.status, 503);
+});
+
+test('inbox retains receipt after queue write failure, deletes on successful retry', async () => {
+  let offline = true;
+  const f = fixture({ failure: table => offline && table === 'job_queue' ? { message: 'offline' } : null });
+  const body = { object: 'instagram', entry: [{ id: 'business', time: Math.floor(Date.now()/1000),
+    changes: [{ field: 'comments', value: { id: 'comment', from: { id: 'audience' }, media: { id: 'post' }, text: 'link' } }] }] };
+  const inbox = f.load('@/lib/automation/inbox');
+  const id = await inbox.persistWebhook(body);
+  f.db.rpc = async () => ({ data: f.db.tables.webhook_inbox });
+  await inbox.drainInbox(id);
+  assert.equal(f.db.tables.webhook_inbox.length, 1);
+  offline = false;
+  await inbox.drainInbox(id);
+  assert.equal(f.db.tables.webhook_inbox.length, 0);
+  assert.equal(f.db.tables.job_queue.length, 1);
+});
+
+for (const owner of ['owner', 'other']) {
+  test('queue summary checks ownership for ' + owner, async () => {
+    const db = memoryDb({ instagram_accounts: [{ id: 'test', user_id: 'owner' }] });
+    let calls = 0;
+    db.rpc = async (name, args) => {
+      assert.equal(name, calls === 0 ? 'queue_summary' : 'queue_review');
+      if (name === 'queue_review') assert.equal(args.p_owner, owner);
+      assert.equal(args.p_account, 'test');
+      calls++;
+      return { data: { ready: 1 } };
+    };
+    const load = sourceLoader({
+      '@/lib/auth': { getAuthenticatedUser: async () => ({ id: owner }) },
+      '@/lib/supabase/service': { createServiceClient: () => db },
+    }, { URL, Response });
+    const res = await load('@/app/api/queue-summary/route').GET(new Request('http://localhost/?accountId=test'));
+    assert.equal(res.status, owner === 'owner' ? 200 : 404);
+    assert.equal(calls, owner === 'owner' ? 2 : 0);
+  });
+}
+
+function transport({ reservation = { data: { ticket: 'ticket' } }, status = 200, response = {message_id:'id'}, offline, ack = true, allow='account' } = {}) {
+  const calls = [], requests = [];
+  const load = sourceLoader({
+    '@/lib/supabase/service': { createServiceClient: () => ({
+      rpc: async (name, args) => {
+        calls.push({name,args});
+        return name === 'reserve_delivery' ? reservation : {data:ack};
+      },
+    }) },
+    '@/lib/logger': {createLogger: () => ({})}, '@/lib/debugLog': {debugLog(){}},
+  }, { process:{env:{OUTBOUND_ACCOUNT_IDS:allow}}, fetch: async (url, options) => {
+    requests.push({url,options});
+    if (offline) throw Error('timed out');
+    return {ok:status===200,status,json:async()=>response};
+  } });
+  const guard=load('@/lib/instagram/delivery');
+  const send=()=>load('@/lib/instagram/api').sendInstagramDm('creator',{id:'user'},'test','test-token');
+  const run=()=>guard.withDeliveryLease({id:'job',locked_at:'lease',payload:{instagramAccountId:'account',igAccountIgsid:'creator'}},send);
+  return {run,send,requests,calls};
+}
+
+for(const [label,options] of Object.entries({
+  disabled:{allow:''}, wrongAccount:{allow:'other'}, unavailable:{reservation:{error:{}}}, invalid:{reservation:{data:[]}},
+  locked:{reservation:{data:{blocked:'hold'}}}, delayed:{reservation:{data:{wait:60}}},
+})) test('transport blocks before network: '+label, async()=>{
+  const f=transport(options);
+  await assert.rejects(f.run());
+  assert.equal(f.requests.length,0);
+});
+test('transport cannot send outside a worker',async()=>{
+  const f=transport();
+  await assert.rejects(f.send());
+  assert.equal(f.requests.length,0);
+});
+for(const [label,options] of Object.entries({
+  timeout:{offline:true}, malformed:{response:{}}, rejected:{status:400,response:{error:{code:368}}},
+  throttled:{status:429,response:{error:{code:613}}}, server:{status:500,response:{error:{code:1}}},
+})) test('unconfirmed delivery closes account without retry: '+label,async()=>{
+  const f=transport(options);
+  await assert.rejects(f.run());
+  assert.equal(f.requests.length,1);
+  assert.equal(f.calls[1].name,'finish_delivery');
+  assert.equal(f.calls[1].args.p_accepted,false);
+});
+test('acknowledgement failure requires manual review',async()=>{
+  const f=transport({ack:false});
+  await assert.rejects(f.run(),/review/);
+  assert.equal(f.requests.length,1);
+});
+test('successful request requires approval and explicit Meta message id',async()=>{
+  const f=transport();
+  assert.equal(await f.run(),'id');
+  assert.equal(f.requests.length,1);
+  assert.equal(f.calls[0].args.p_recipient.id,'user');
+  assert.equal(f.calls[1].args.p_accepted,true);
+  assert.equal(f.requests[0].url.includes('test-token'),false);
+});
+test('comment without explicit keyword is ignored',async()=>{
+  const f=fixture({automation:{keywords:['*ANY*']}});
+  const n=await f.load('@/lib/automation/processWebhook').processWebhookPayload(commentEvent('anything'));
+  assert.equal(n,0);
+});
+function commentEvent(text) {
+  return {object:'instagram',entry:[{id:'business',time:Math.floor(Date.now()/1000),
+    changes:[{field:'comments',value:{id:'comment',from:{id:'audience'},media:{id:'post'},text}}]}]};
+}
+test('Armenian keyword, post priority, one job and no partial word match',async()=>{
+  const f=fixture({automation:{keywords:['գին']}});
+  f.db.tables.automations.push({...f.db.tables.automations[0],id:'target',post_id:'post'});
+  const run=f.load('@/lib/automation/processWebhook').processWebhookPayload;
+  assert.equal(await run(commentEvent('անգին')),0);
+  assert.equal(await run(commentEvent('ԳԻՆ՞')),1);
+  assert.equal(f.db.tables.job_queue[0].payload.automationId,'target');
+});
+test('no public reply or unsolicited second DM after comment',async()=>{
+  const f=fixture({automation:{dm_opening_message_button_title:'',comment_reply_options:['hello'],dm_responses:pair}});
+  await f.load('@/lib/automation/processJob').processAutoDmJob(f.payload,1);
+  assert.equal(f.sends.length,1);
+  assert.equal(f.sends[0].args[1].commentId,'comment');
+});
+test('direct DM with opening off sends the complete sequence',async()=>{
+  const f=fixture({payload:{triggerType:'dm'},automation:{dm_opening_message_enabled:false,dm_responses:pair}});
+  await f.load('@/lib/automation/processJob').processAutoDmJob(f.payload,1);
+  assert.deepEqual(f.sends.map(x=>x.args[2]),['First','Second']);
+});
+for (const owner of ['owner','other']) test('emergency stop scoped to '+owner,async()=>{
+  const db=memoryDb({instagram_accounts:[{id:'test',user_id:'owner',delivery_since:'enabled'}]});
+  const load=sourceLoader({
+    '@/lib/auth': { getAuthenticatedUser: async()=>({id:owner}) },
+    '@/lib/supabase/service': { createServiceClient:()=>db },
+  },{URL,Response});
+  const res=await load('@/app/api/queue-summary/route').POST(new Request('http://localhost/',{
+    method:'POST',headers:{Authorization:'Bearer test'},body:JSON.stringify({accountId:'test',action:'stop'}),
+  }));
+  assert.equal(res.status,owner==='owner'?200:404);
+  assert.equal(db.tables.instagram_accounts[0].delivery_since,owner==='owner'?null:'enabled');
+});
+
+for (const [name, triggerType, eventId, reason] of [
+  ['replayed DM', 'dm', 'original', 'Duplicate event'],
+  ['new DM from same user', 'dm', 'second', 'User already received this automation'],
+  ['second comment under same post', 'comment', 'second', 'User already received this automation'],
+]) test('legacy once-per-user rule: ' + name, async () => {
+  const f = fixture({
+    payload: {triggerType, triggerEventId:eventId, messageText:'link'},
+    automation: {type:triggerType === 'dm' ? 'dm_reply' : 'comment_dm'},
+  });
+  f.db.tables.dm_sent_log = [{
+    automation_id:f.payload.automationId, trigger_user_id:f.payload.triggerUserId,
+    trigger_event_id:'original', sent_at:new Date(Date.now()-48*3600000).toISOString(),
+  }];
+  await f.load('@/lib/automation/processJob').processAutoDmJob(f.payload, 1);
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.db.tables.dm_sent_log.length, 1);
+  assert.equal(f.db.tables.dm_jobs.at(-1).error_message, reason);
+});
+
+test('debug GET and DELETE stay scoped to each owner and exclude legacy rows', async () => {
+  const rows = ['a','b',null].map(id => ({instagram_account_id:id}));
+  let owner = 'a';
+  const db = {from(table) {
+    if (table === 'instagram_accounts') return {select:()=>({eq:(key,value)=>{
+      assert.equal(key,'user_id');
+      return {data:value ? [{id:value}] : []};
+    }})};
+    assert.equal(table,'debug_events');
+    const scoped = (key,ids) => {
+      assert.equal(key,'instagram_account_id');
+      return rows.filter(row=>ids.includes(row[key]));
+    };
+    return {
+      select:()=>({in:(...args)=>({order:()=>({limit:()=>({data:scoped(...args)})})})}),
+      delete:()=>({in:(...args)=>{
+        for (const row of scoped(...args)) rows.splice(rows.indexOf(row),1);
+        return {error:null};
+      }}),
+    };
+  }};
+  const env = {NEXT_PUBLIC_DEBUG:'true'};
+  const api = sourceLoader({
+    '@/lib/auth':{getAuthenticatedUser:async()=>({id:owner})},
+    '@/lib/supabase/service':{createServiceClient:()=>db},
+  },{Response,process:{env}})('@/app/api/debug/events/route');
+  for (owner of ['a','b']) {
+    assert.deepEqual((await (await api.GET()).json()).events,[{instagram_account_id:owner}]);
+    assert.equal((await api.DELETE()).status,200);
+    assert.equal((await (await api.GET()).json()).events.length,0);
+  }
+  assert.deepEqual(rows,[{instagram_account_id:null}]);
+  env.NEXT_PUBLIC_DEBUG='false';
+  assert.equal((await api.GET()).status,404);
+  assert.equal((await api.DELETE()).status,404);
+});
+
+test('debug logger stores numeric diagnostics without free text or personal metadata', () => {
+  const rows=[];
+  const logs=sourceLoader({
+    '@/lib/supabase/service':{createServiceClient:()=>({from:()=>({insert:row=>{rows.push(row);return {};}})})},
+  },{process:{env:{NEXT_PUBLIC_DEBUG:'true'}}})('@/lib/debugLog');
+  for (const log of [logs.debugLog, logs.accountDebugLog('a')]) {
+    log('worker','info','job_started','ok','private text',{attempt:2,username:'private',ageSeconds:'private'});
+  }
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].instagram_account_id,'a');
+  assert.equal(rows[0].metadata.attempt,2);
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+});
+
+test('webhook checks the original signed bytes before persistence', async () => {
+  const {createHmac}=require('node:crypto');
+  const body=JSON.stringify({object:'instagram',entry:[],text:'Բարև'});
+  const signature='sha256='+createHmac('sha256','fixture').update(body).digest('hex');
+  let stored=0;
+  const api=sourceLoader({
+    'next/server':{after(){}},
+    '@/lib/settings':{getMetaSettings:async()=>({metaAppSecret:'fixture',webhookVerifyToken:'verify'})},
+    '@/lib/automation/inbox':{persistWebhook:async()=>{stored++;return 'receipt'}},
+    '@/lib/automation/engine':{},'@/lib/logger':{createLogger:()=>({warn(){}})},
+    '@/lib/debugLog':{debugLog(){}},
+  },{Response,Buffer,URL})('@/app/api/webhook/route');
+  const post=(text,sig)=>api.POST(new Request('http://localhost/',{
+    method:'POST',body:text,headers:sig?{'x-hub-signature-256':sig}:{},
+  }));
+  assert.equal((await post(body)).status,403);
+  assert.equal((await post(body+' ',signature)).status,403);
+  assert.equal(stored,0);
+  assert.equal((await post(body,signature)).status,200);
+  assert.equal(stored,1);
+  const verify=token=>api.GET(new Request('http://localhost/?hub.mode=subscribe&hub.challenge=123&hub.verify_token='+token));
+  assert.equal((await verify('other')).status,403);
+  assert.equal(await (await verify('verify')).text(),'123');
+});
+
+test('cron ignores credentials in URLs',async()=>{
+  const api=sourceLoader({
+    '@/lib/automation/inbox':{},'@/lib/automation/engine':{},
+    '@/lib/supabase/service':{},'@/lib/instagram/oauth':{},
+    '@/lib/env':{getEnv:()=>({CRON_SECRET:'fixture'})},
+    '@/lib/logger':{createLogger:()=>({})},'@/lib/debugLog':{},
+  },{Response,Buffer})('@/app/api/cron/process-jobs/route');
+  assert.equal((await api.GET(new Request('http://localhost/?secret=fixture'))).status,401);
+});
+
+test('setup returns no verification secret to a non-admin',async()=>{
+  const api=sourceLoader({
+    zod:require('zod'),
+    '@/lib/auth':{getAuthenticatedUser:async()=>({id:'user'})},
+    '@/lib/supabase/service':{createServiceClient:()=>memoryDb({app_settings:[{id:1,webhook_verify_token:'private'}]})},
+    '@/lib/settings':{getMetaSettings:async()=>({metaAppId:'123'})},
+    '@/lib/env':{getAppUrl:()=> 'https://example.org'},
+  },{Response,Buffer})('@/app/api/setup/route');
+  const result=await (await api.GET()).json();
+  assert.equal(result.configured,true);
+  assert.equal(result.webhookVerifyToken,null);
+  assert.equal((await api.POST()).status,403);
+});
+
+for (const [label, offset, snapshot, expected] of [
+  ['1ms before deadline even if processed later',-1,60,0],
+  ['exact boundary',0,60,1],
+  ['after deadline',1,60,1],
+  ['legacy queued request',1,undefined,0],
+  ['rule changed since enqueue',1,15,0],
+]) test('DM cooldown: '+label, async()=>{
+  const previous=Date.now()-7200000;
+  const f=fixture({
+    automation:{type:'dm_reply',dm_cooldown_minutes:60,dm_opening_message_enabled:false},
+    payload:{triggerType:'dm',triggerEventId:'fresh',triggerTimestamp:previous+3600000+offset,dmCooldownMinutes:snapshot},
+  });
+  f.db.tables.dm_sent_log=[previous-86400000,previous].map((ms,i)=>({
+    automation_id:'automation',trigger_user_id:'audience',trigger_event_id:'old'+i,sent_at:new Date(ms).toISOString(),
+  }));
+  await f.load('@/lib/automation/processJob').processAutoDmJob(f.payload,1);
+  assert.equal(f.sends.length,expected);
+  assert.equal(f.db.tables.dm_sent_log.length,2+expected);
+});
+
+for (const [label,age,attempts,status,reason] of [
+  ['temporary lookup',0,0,'pending','Temporary preflight failure'],
+  ['budget exhausted',0,2,'failed','Preflight retries exhausted'],
+  ['delay crosses deadline',86400000-4000,0,'failed','Window expired'],
+  ['exact 24 hour boundary',86400000,0,'failed','Window expired'],
+]) test('retry policy: '+label,async()=>{
+  const f=fixture({payload:{triggerTimestamp:Date.now()-age},
+    failure:table=>table==='dm_sent_log'?{message:'sensitive error'}:null});
+  const job=leased(f,attempts);
+  f.db.rpc=async()=>({data:[job]});
+  const start=Date.now();
+  const stats=await f.load('@/lib/automation/engine').processDueJobs(1);
+  assert.equal(job.status,status);
+  assert.equal(job.last_error,reason);
+  assert.equal(f.sends.length,0);
+  assert.equal(stats.rescheduled,status==='pending'?1:0);
+  if(status==='pending') assert.ok(Date.parse(job.run_after)>=start+15000);
+});
+
+test('unexpected failure stops immediately without storing private details',async()=>{
+  const f=fixture({failure:table=>{if(table==='dm_sent_log')throw Error('sensitive');}});
+  const job=leased(f);
+  f.db.rpc=async()=>({data:[job]});
+  await f.load('@/lib/automation/engine').processDueJobs(1);
+  assert.equal(job.status,'failed');
+  assert.equal(job.last_error,'Unexpected worker failure');
+});
+
+for(const [status,code,reason] of [
+  [400,368,'Policy restriction'],[403,10,'Permission denied'],[400,190,'Credential rejected'],
+  [429,613,'Provider rate limit'],[400,100,'Invalid message parameters'],[500,100,'Unknown delivery outcome'],
+]) test('outbound review classification: '+reason,async()=>{
+  const f=transport({status,response:{error:{code,message:'sensitive'}}});
+  await assert.rejects(f.run(),new RegExp(reason));
+  assert.equal(f.requests.length,1);
+  assert.ok(f.calls[1].args.p_reason.startsWith(reason));
+  assert.ok(!f.calls[1].args.p_reason.includes('sensitive'));
+});
+
+test('manual recovery uses the authenticated owner and respects rejected recovery',async()=>{
+  const accountId='11111111-1111-4111-8111-111111111111',jobId='22222222-2222-4222-8222-222222222222';
+  let calls=0;
+  const api=sourceLoader({
+    '@/lib/auth':{getAuthenticatedUser:async()=>({id:'actual-owner'})},
+    '@/lib/supabase/service':{createServiceClient:()=>({rpc:async(name,args)=>{
+      calls++; assert.equal(name,'recover_queue_job');assert.equal(args.p_owner,'actual-owner');
+      assert.equal(args.p_job,jobId);assert.equal(args.p_account,accountId);
+      return {data:calls===1};
+    }})},
+  },{Response,URL,process:{env:{OUTBOUND_ACCOUNT_IDS:accountId}}})('@/app/api/queue-summary/route');
+  const recover=id=>api.POST(new Request('https://example.org/api/queue-summary',{method:'POST',
+    headers:{authorization:'Bearer test'},body:JSON.stringify({accountId:id,action:'recover',jobId,owner:'other'})}));
+  assert.equal((await recover(jobId)).status,409);
+  assert.equal((await recover(accountId)).status,200);
+  assert.equal((await recover(accountId)).status,409);
+  assert.equal(calls,2);
+});
+
+test('a follow-up cannot wait beyond its shorter session window',async()=>{
+  const f=fixture({follow:true,payload:{sessionExpiresAtMs:Date.now()+3000},
+    failure:table=>table==='automation_sessions'?{message:'offline'}:null});
+  const job=leased(f);job.job_type='follow_up';
+  f.db.rpc=async()=>({data:[job]});
+  await f.load('@/lib/automation/engine').processDueJobs(1);
+  assert.equal(job.status,'failed');
+  assert.equal(job.last_error,'Window expired');
+  assert.equal(f.sends.length,0);
+});
+
+test('review panel renders a recovery button only for eligible jobs on an enabled account',()=>{
+  const {renderToStaticMarkup}=require('react-dom/server');
+  const react=require('react');
+  const code=ts.transpileModule(fs.readFileSync('src/components/dashboard/QueueStatus.tsx','utf8'),{
+    compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  }).outputText;
+  const item={id:'test-job',at:new Date().toISOString(),reason:'Preflight retries exhausted',eligible:true};
+  const data={hold:null,review:{expired:2,items:[item]}};
+  const out={};
+  const mocks={'react/jsx-runtime':require('react/jsx-runtime'),'@/lib/api/client':{},
+    '@tanstack/react-query':{useQuery:()=>({data}),useMutation:()=>({})}};
+  new Function('exports','require',code)(out,k=>mocks[k]);
+  const render=()=>renderToStaticMarkup(react.createElement(out.QueueStatus,{accountId:'test'}));
+  assert.match(render(),/Retry checks/);
+  data.hold='Manual review required';
+  assert.doesNotMatch(render(),/Retry checks/);
+  data.hold=null;item.eligible=false;item.reason='Unknown delivery outcome';
+  assert.doesNotMatch(render(),/Retry checks/);
+  assert.match(render(),/Unknown delivery outcome/);
+});
+
+test('inbox commands match complete phrases in Armenian, Russian and English',()=>{
+  const {inboxCommand}=fixture().load('@/lib/automation/processWebhook');
+  for (const text of [' STOP! ','ԴԱԴԱՐ','Այլևս մի գրեք։','այլեւս մի գրեք','СТОП','unsubscribe'])
+    assert.equal(inboxCommand(text),'stop',text);
+  for (const text of ['Օպերատոր','Оператор','Human']) assert.equal(inboxCommand(text),'human');
+  assert.equal(inboxCommand('nonstop service'),'message');
+});
+
+test('a held account records STOP without queueing anything',async()=>{
+  const f=fixture();
+  f.db.tables.instagram_accounts[0].delivery_hold='manual';
+  let calls=0;
+  f.db.rpc=async(n,args)=>{
+    calls++;assert.equal(n,'inbox_record');assert.equal(args.p_command,'stop');
+    assert.equal(args.p_account,'account');return {data:false};
+  };
+  const result=await f.load('@/lib/automation/processWebhook').processWebhookPayload({
+    object:'instagram',entry:[{id:'business',messaging:[{timestamp:Date.now(),sender:{id:'visitor'},
+      recipient:{id:'business'},message:{text:'Դադար',mid:'mid1'}}]}]});
+  assert.equal(calls,1);assert.equal(result,0);
+});
+
+test('inbox separates echoes, operator requests and allowed matching DMs',async()=>{
+  const f=fixture({automation:{type:'dm_reply'}});
+  const rows=[];
+  f.db.rpc=async(n,args)=>{
+    if(n==='inbox_record'){rows.push(args);return {data:args.p_command==='message'&&args.p_direction==='incoming'};}
+    return {data:true};
+  };
+  const msg=(id,text,echo=false)=>({timestamp:Date.now(),sender:{id:echo?'business':id},
+    recipient:{id:echo?id:'business'},message:{mid:id,text,is_echo:echo}});
+  const count=await f.load('@/lib/automation/processWebhook').processWebhookPayload({
+    object:'instagram',entry:[{id:'business',messaging:[msg('one','link',true),msg('two','օպերատոր'),msg('three','link')]}]});
+  assert.equal(count,1);
+  assert.equal(rows[0].p_direction,'outgoing');assert.equal(rows[0].p_audience,'one');
+  assert.equal(rows[1].p_command,'human');
+  assert.equal(f.db.tables.job_queue[0].payload.triggerUserId,'three');
+});
+
+test('inbox API refuses disabled replies and never trusts a supplied owner',async()=>{
+  const id='11111111-1111-4111-8111-111111111111', thread='22222222-2222-4222-8222-222222222222';
+  let count=0;
+  const api=sourceLoader({
+    zod:require('zod'),'@/lib/auth':{getAuthenticatedUser:async()=>({id:'actual'})},
+    '@/lib/supabase/service':{createServiceClient:()=>({rpc:async(name,args)=>{
+      assert.equal(name,'inbox_action');assert.equal(args.p_owner,'actual');count++;return {data:true};
+    }})},
+  },{Response,URL,process:{env:{OUTBOUND_ACCOUNT_IDS:id}}})('@/app/api/inbox/route');
+  const send=accountId=>api.POST(new Request('https://example.org/api/inbox',{method:'POST',
+    headers:{authorization:'Bearer test'},body:JSON.stringify({accountId,owner:'other',threadId:thread,requestId:id,action:'reply',text:'hello'})}));
+  assert.equal((await send(thread)).status,409);
+  assert.equal((await send(id)).status,200);assert.equal(count,1);
+});
+
+test('operator job uses the controlled DM transport with the correct visitor',async()=>{
+  const f=fixture({payload:{triggerType:'operator',messageText:'Hello',triggerUserId:'visitor'}});
+  const job=leased(f);job.job_type='operator';
+  f.db.rpc=async()=>({data:[job]});
+  const result=await f.load('@/lib/automation/engine').processDueJobs(1);
+  assert.equal(result.done,1);assert.equal(f.sends.length,1);
+  assert.equal(f.sends[0].args[1].id,'visitor');assert.equal(f.sends[0].args[2],'Hello');
+});
+
+test('Inbox renders contact tags, filtered state and unavailable sending account',()=>{
+  const {renderToStaticMarkup}=require('react-dom/server');
+  const react=require('react');
+  const code=ts.transpileModule(fs.readFileSync('src/app/(main)/inbox/page.tsx','utf8'),{
+    compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  }).outputText;
+  const t={id:'thread',audience:'visitor',last_at:new Date().toISOString(),last_inbound:new Date().toISOString(),
+    human:false,stopped:false,pause_until:null,tags:['Lead'],profile:{username:'fixture',total_triggers:1}};
+  const list={enabled:false,since:'2020-01-01',threads:[t]};
+  const mocks={'react/jsx-runtime':require('react/jsx-runtime'),react:{...react,useState:value=>react.useState(value===''?'':value)},
+    'lucide-react':require('lucide-react'),'@/lib/api/client':{},
+    '@/hooks/useActiveAccount':{useActiveAccount:()=>({accountId:'account',accounts:[]})},
+    '@tanstack/react-query':{useQuery:()=>({data:list}),useMutation:()=>({})}};
+  const out={};
+  new Function('exports','require',code+'\nexports.ThreadView=Conversation;')(out,k=>mocks[k]);
+  const html=renderToStaticMarkup(react.createElement(out.default));
+  assert.match(html,/@fixture/);assert.match(html,/Lead/);
+  mocks['@tanstack/react-query'].useQuery=()=>({data:{messages:[]},isSuccess:true});
+  const render=()=>renderToStaticMarkup(react.createElement(out.ThreadView,{accountId:'account',t,enabled:list.enabled,since:list.since}));
+  assert.match(render(),/Account sending disabled/);
+  list.enabled=true;t.stopped=true;
+  assert.match(render(),/Contact opted out/);
+  assert.doesNotMatch(render(),/Resume bot/);
+  assert.match(render(),/<textarea[^>]*disabled/);
+  t.stopped=false;t.human=true;
+  assert.match(render(),/Resume bot/);
+  assert.doesNotMatch(render(),/<textarea[^>]*disabled/);
+});
+
+test('inbox rejects an unowned account before loading any history',async()=>{
+  const db=memoryDb({instagram_accounts:[{id:'11111111-1111-4111-8111-111111111111',user_id:'owner'}]});
+  const api=sourceLoader({
+    zod:require('zod'),'@/lib/auth':{getAuthenticatedUser:async()=>({id:'other'})},
+    '@/lib/supabase/service':{createServiceClient:()=>db},
+  },{Response,URL})('@/app/api/inbox/route');
+  const response=await api.GET(new Request('https://example.org/api/inbox?accountId=11111111-1111-4111-8111-111111111111&threadId=22222222-2222-4222-8222-222222222222'));
+  assert.equal(response.status,404);
+  assert.deepEqual(db.operations.map(x=>x.table),['instagram_accounts']);
+});
+
+const flow=sourceLoader({zod:require('zod')},{URL})('@/lib/automation/flow');
+const practice=()=>flow.starter('dm_reply',['Գին'],'Hi {username}!');
+const scenario={input:'ԳԻՆ',username:'alex',follows:'yes',age:0,clicked:[],reply:false};
+test('flow preview matches Armenian, personalizes and takes distinct follower branches',()=>{
+  assert.equal(flow.simulate(practice(),scenario)[2].body,'Hi @alex!');
+  assert.equal(flow.simulate(practice(),{...scenario,follows:'no'}).at(-1).body,'Transfer to operator');
+  assert.match(flow.simulate(practice(),{...scenario,follows:'unknown'}).at(-1).body,/unavailable/);
+  assert.match(flow.simulate(practice(),{...scenario,input:'անգին'})[0].body,/No matching/);
+  assert.match(flow.simulate(practice(),{...scenario,input:'STOP'})[0].body,/Stopped/);
+});
+for(const [label,modify] of [
+  ['loop',g=>g.nodes[2].next='check'],
+  ['orphan',g=>g.nodes.push(flow.makeBlock('end','extra',1,1))],
+  ['duplicate',g=>g.nodes.push(g.nodes[1])],
+  ['unconnected branch',g=>delete g.nodes[1].no],
+  ['wildcard',g=>g.nodes[0].text='*ANY*'],
+  ['invalid link',g=>g.nodes[1].kind='link'],
+  ['unknown edge',g=>g.nodes[1].yes='missing'],
+])test('draft validation rejects '+label,()=>{
+  const g=practice();modify(g);assert.equal(flow.graphSchema.safeParse(g).success,false);
+});
+test('simulated click takes the yes branch without extending the response window',()=>{
+  const g=practice();
+  Object.assign(g.nodes[1],{kind:'link',url:'https://example.org',minutes:30});
+  assert.equal(flow.simulate(g,scenario).at(-1).body,'Transfer to operator');
+  assert.equal(flow.simulate(g,{...scenario,clicked:['check'],age:1410}).at(-1).body,'Window closed. No send.');
+  assert.equal(flow.simulate(g,{...scenario,clicked:['check'],age:1409}).at(-1).body,'End');
+});
+test('a second private message requires interaction and respects smart delay',()=>{
+  const g=practice();g.channel='comment_dm';g.nodes[2].next='wait';
+  g.nodes.push({...flow.makeBlock('delay','wait',1,1),minutes:1440,next:'second'},
+    {...flow.makeBlock('message','second',2,2),text:'Next',next:'end'});
+  assert.match(flow.simulate(g,scenario).at(-1).body,/Waiting for/);
+  assert.match(flow.simulate(g,{...scenario,reply:true}).at(-1).body,/Window closed/);
+});
+test('draft save rejects invalid graphs before DB and preserves optimistic version conflicts',async()=>{
+  let calls=0;
+  const api=sourceLoader({
+    zod:require('zod'),'@/lib/auth':{getAuthenticatedUser:async()=>({id:'actual'})},
+    '@/lib/supabase/service':{createServiceClient:()=>({rpc:async(name,args)=>{
+      assert.equal(name,'save_flow_version');assert.equal(args.p_owner,'actual');calls++;return {data:0};
+    }})},
+  },{Response,URL})('@/app/api/flows/route');
+  const id='11111111-1111-4111-8111-111111111111';
+  const post=graph=>api.POST(new Request('https://example.org/api/flows',{method:'POST',headers:{authorization:'Bearer test'},
+    body:JSON.stringify({accountId:id,ruleId:id,base:0,graph,owner:'other'})}));
+  assert.equal((await post({})).status,400);
+  assert.equal((await post(practice())).status,409);
+  assert.equal(calls,1);
+});
+
+const trackingEnv={LINK_TRACKING_HOSTS:'example.org',NEXT_PUBLIC_APP_URL:'https://inbox.example.org'};
+test('button tracking is opt-in, preserves the target and excludes unapproved hosts',()=>{
+  const globals={URL,process:{env:trackingEnv}};
+  const tracker=sourceLoader({},globals)('@/lib/automation/tracking');
+  const body=JSON.stringify({message:{attachment:{payload:{elements:[{buttons:[
+    {type:'web_url',url:'https://example.org/story?x=1#here'},
+    {type:'web_url',url:'https://www.instagram.com/profile'},
+    {type:'postback',payload:'reply'},
+  ]}]}}}});
+  assert.equal(sourceLoader()('@/lib/automation/tracking').prepareButtons(body).body,body);
+  const prepared=tracker.prepareButtons(body);
+  assert.equal(prepared.links.length,1);
+  assert.equal(prepared.links[0].destination,'https://example.org/story?x=1#here');
+  assert.ok(prepared.body.includes('https://inbox.example.org/api/l/'+prepared.links[0].token));
+  assert.ok(prepared.body.includes('instagram.com/profile'));
+  for(const url of ['https://example.org.bad.net','http://example.org','https://example.org:8888','https://user@example.org','https://example.org/api/l/x'])
+    assert.equal(tracker.destination(url),null);
+});
+test('redirect ignores supplied targets, skips previews and does not leak referrer',async()=>{
+  let opens=0;
+  const token='11111111-1111-4111-8111-111111111111';
+  const db=memoryDb({message_links:[{token,destination:'https://example.org/story'}]});
+  db.rpc=async(name,args)=>{assert.equal(name,'record_link_open');assert.equal(args.p_token,token);opens++;return {};};
+  const api=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>db}},
+    {URL,Response,process:{env:trackingEnv}})('@/app/api/l/[token]/route');
+  for(const [method,agent,purpose] of [['HEAD','Chrome',''],['GET','facebookexternalhit',''],['GET','Chrome','prefetch'],['GET','Chrome','']]){
+    const res=await api[method](new Request('https://inbox.example.org/api/l/'+token+'?url=https://other.example',{
+      method,headers:{'user-agent':agent,purpose}}),{params:Promise.resolve({token})});
+    assert.equal(res.status,302);assert.equal(res.headers.get('location'),'https://example.org/story');
+    assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+  }
+  assert.equal(opens,1);
+});
+
+test('tracking uses one delivery reservation and sends only the opaque button URL',async()=>{
+  const calls=[],requests=[];
+  const env={...trackingEnv,OUTBOUND_ACCOUNT_IDS:'account'};
+  const load=sourceLoader({
+    '@/lib/supabase/service':{createServiceClient:()=>({rpc:async(name,args)=>{
+      calls.push({name,args});return {data:name==='reserve_link_delivery'?{ticket:'ticket'}:true};
+    }})},
+  },{URL,process:{env},fetch:async(url,opts)=>{requests.push(JSON.parse(opts.body));return {ok:true,json:async()=>({message_id:'m'})};}});
+  const guard=load('@/lib/instagram/delivery');
+  await guard.withDeliveryLease({id:'job',job_type:'auto_dm',locked_at:'time',payload:{instagramAccountId:'account',igAccountIgsid:'creator',triggerUserId:'user'}},
+    ()=>guard.guardedMessage('creator','fixture','https://example.invalid/messages',JSON.stringify({
+      recipient:{id:'user'},message:{attachment:{payload:{buttons:[{type:'web_url',url:'https://example.org/story'}]}}}
+    })));
+  assert.equal(calls[0].name,'reserve_link_delivery');
+  assert.equal(calls[0].args.p_links[0].destination,'https://example.org/story');
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].message.attachment.payload.buttons[0].url,trackingEnv.NEXT_PUBLIC_APP_URL+'/api/l/'+calls[0].args.p_links[0].token);
+  assert.equal(calls[1].name,'finish_delivery');
+});
+
+test('reminder uses the guarded text transport and never repeats an uncertain POST',async()=>{
+  const calls=[], requests=[];
+  const account={select(){return this},eq(){return this},async maybeSingle(){return {data:{access_token_encrypted:'fixture'}}}};
+  const load=sourceLoader({
+    '@/lib/env':{getEnv:()=>({})}, '@/lib/crypto':{decrypt:()=> 'fake'},
+    '@/lib/logger':{createLogger:()=>({})}, '@/lib/debugLog':{debugLog(){}},
+    '@/lib/supabase/service':{createServiceClient:()=>({from:()=>account,rpc:async(name,args)=>{
+      calls.push({name,args});
+      return {data:name==='reserve_delivery'?{ticket:'ticket'}:true};
+    }})},
+  },{process:{env:{OUTBOUND_ACCOUNT_IDS:'account'}},fetch:async(url,opts)=>{
+    requests.push(JSON.parse(opts.body));throw Error('timeout');
+  }});
+  const job={id:'job',job_type:'link_reminder',locked_at:'lease',payload:{
+    instagramAccountId:'account',igAccountIgsid:'creator',triggerUserId:'user',messageText:'fixture'}};
+  const guard=load('@/lib/instagram/delivery');
+  await assert.rejects(guard.withDeliveryLease(job,()=>load('@/lib/automation/operator').sendQueuedText(job)),/Unknown delivery outcome/);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].message.text,'fixture');
+  assert.deepEqual(calls.map(x=>x.name),['reserve_delivery','finish_delivery']);
+  assert.equal(calls[1].args.p_accepted,false);
+});
+
+for (const [rule, attachment, text, expected] of [
+  ['story_mention','story_mention',undefined,1],
+  ['story_mention','story_mention','link',1],
+  ['dm_reply','story_mention','link',0],
+  ['story_reply','story_mention','link',0],
+  ['story_mention','share','link',0],
+  ['share_to_story','ig_post','link',0],
+  ['follow','image','link',0],
+]) test('Instagram event isolation '+[rule,attachment,text??'no text'].join(' '),async()=>{
+  const f=fixture({automation:{type:rule,keywords:rule==='story_mention'?null:['link']}});
+  const count=await f.load('@/lib/automation/processWebhook').processWebhookPayload({
+    object:'instagram',entry:[{id:'business',messaging:[{timestamp:Date.now(),sender:{id:'audience'},
+      recipient:{id:'business'},message:{mid:'event',text,attachments:[{type:attachment,payload:{url:'https://example.invalid/media'}}]}}]}]});
+  assert.equal(count,expected);
+  if(expected){
+    const p=f.db.tables.job_queue[0].payload;
+    assert.equal(p.triggerEventId,'event');
+    assert.equal(p.triggerType,'dm');
+    assert.ok(!JSON.stringify(p).includes('example.invalid'));
+    await f.load('@/lib/automation/processJob').processAutoDmJob(p,1);
+    assert.equal(f.sends.length,1);
+  }
+});
+
+test('subscription status never attributes the first of several apps to this account',async()=>{
+  const load=sourceLoader({
+    '@/lib/logger':{createLogger:()=>({})}, '@/lib/debugLog':{debugLog(){}},
+    '@/lib/instagram/delivery':{},
+  },{fetch:async()=>({ok:true,text:async()=>JSON.stringify({data:[
+    {subscribed_fields:['follow','share_to_story']},{subscribed_fields:['messages']}]})})});
+  const status=await load('@/lib/instagram/api').getSubscribedFields('test','fixture');
+  assert.equal(status.ok,false);
+  assert.equal(status.fields.length,0);
 });

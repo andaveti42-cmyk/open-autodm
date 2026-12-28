@@ -28,7 +28,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 
   const { data: account, error: fetchError } = await db
     .from('instagram_accounts')
-    .select('id, user_id, username, access_token_encrypted, token_expires_at')
+    .select('id, user_id, username, updated_at, access_token_encrypted, token_expires_at')
     .eq('id', accountId)
     .eq('user_id', user.id)
     .eq('is_active', true)
@@ -67,16 +67,17 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   }
 
   const newExpiresAt = new Date(Date.now() + result.expires_in * 1000);
-  const { error: updateError } = await db
+  const { data: saved, error: updateError } = await db
     .from('instagram_accounts')
     .update({
       access_token_encrypted: encrypt(result.access_token, env.TOKEN_ENCRYPTION_KEY),
       token_expires_at: newExpiresAt.toISOString(),
     })
     .eq('id', accountId)
-    .eq('user_id', user.id);
+    .eq('user_id', user.id).eq('is_active', true).eq('updated_at', account.updated_at)
+    .select('id').maybeSingle();
 
-  if (updateError) {
+  if (updateError || !saved) {
     logger.error({ err: updateError, accountId }, 'Failed to save refreshed token');
     return Response.json({ error: 'Failed to save refreshed token' }, { status: 500 });
   }

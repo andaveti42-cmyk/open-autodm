@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AutomationsList } from "@/components/automations/AutomationsList";
@@ -74,6 +75,7 @@ export default function AutomationsPage() {
                 <strong>Delivery paused.</strong> You can save drafts and check Instagram connections.
                 New events will not be queued or sent. The log shows past activity.
             </div>
+            <Link href="/flows" className="inline-block text-sm font-semibold underline underline-offset-4">Open visual flow builder →</Link>
             {/* Content */}
             <div className="min-h-[420px]">
                 {activeTab === "automations" ? (

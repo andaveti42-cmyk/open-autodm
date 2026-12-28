@@ -32,11 +32,26 @@ export const AUTOMATION_TYPES = [
     {
         id: "story-mention",
         name: "Story Mention",
-        description: "Reward followers who mention you in their own stories.",
-        iconType: "at-sign",
-        available: false,
-        bg: "from-muted/20 to-muted/10",
-        border: "border-border/50",
-        iconColor: "text-muted-foreground"
+        description: "Respond when someone mentions your account in their Story.",
+        iconType: "at-sign", available: true,
+        bg: "from-pink-500/20 to-rose-500/10", border: "group-hover:border-pink-500/50", iconColor: "text-pink-500"
+    },
+    {
+        id: "share-to-story", name: "Share to DM",
+        description: "Draft a private reply for someone who shares your post or reel to their Story.",
+        iconType: "send", available: true,
+        bg: "from-violet-500/20 to-purple-500/10", border: "group-hover:border-violet-500/50", iconColor: "text-violet-500"
+    },
+    {
+        id: "follow", name: "Follow to DM",
+        description: "Draft a welcome message for new followers.",
+        iconType: "at-sign", available: true,
+        bg: "from-cyan-500/20 to-teal-500/10", border: "group-hover:border-cyan-500/50", iconColor: "text-cyan-500"
     }
 ];
+
+export const EVENT_TITLES: Record<string,string> = {
+    "story-mention": "When someone mentions you in a Story",
+    "share-to-story": "When someone shares your post or reel to their Story",
+    follow: "When someone follows your account",
+};

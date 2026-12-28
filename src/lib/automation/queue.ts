@@ -1,7 +1,7 @@
 /**
  * Postgres-native job queue (replaces BullMQ + Redis).
  *
- * Jobs live in the job_queue table. Claiming uses the claim_due_jobs RPC
+ * Jobs live in the job_queue table. Claiming uses the claim_guarded_jobs RPC
  * (FOR UPDATE SKIP LOCKED) so any number of concurrent serverless invocations
  * can drain the queue without double-processing.
  *
@@ -9,6 +9,7 @@
  * can never create a second job (mirrors BullMQ's jobId dedupe).
  */
 
+import { approvedAccounts } from '@/lib/instagram/delivery';
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
 import { debugLog } from '@/lib/debugLog';
@@ -16,9 +17,10 @@ import type { AutoDmJobPayload, JobQueueRow } from '@/lib/types';
 
 const logger = createLogger('queue');
 
-/** Retry backoff: 5s → 25s → 125s (matches the original BullMQ config). */
+/** Small jitter prevents multiple workers from retrying at the same instant. */
 export function retryBackoffMs(attempts: number): number {
-  return 5000 * Math.pow(5, Math.max(0, attempts - 1));
+  const base = Math.min(900000, 15000 * 4 ** Math.max(0, attempts - 1));
+  return base + Math.floor(Math.random() * base * 0.1);
 }
 
 export async function enqueueJob(
@@ -44,33 +46,40 @@ export async function enqueueJob(
       dedupeKey,
       error: error.message,
     });
-    return null;
+    throw new Error('Job insert failed');
   }
-  return (data?.id as string) ?? null;
+  if (!data?.id) throw new Error('Job insert returned no id');
+  return data.id;
 }
 
 /** Atomically claims up to `limit` due jobs for this invocation. */
 export async function claimDueJobs(limit: number): Promise<JobQueueRow[]> {
   const db = createServiceClient();
-  const { data, error } = await db.rpc('claim_due_jobs', { p_limit: limit });
+  const accounts = approvedAccounts();
+  if (!accounts.length) return [];
+  const { data, error } = await db.rpc('claim_guarded_jobs', { p_limit: limit, p_accounts: accounts });
   if (error) {
-    logger.error({ err: error }, 'claim_due_jobs RPC failed');
-    return [];
+    logger.error({ err: error }, 'claim_guarded_jobs RPC failed');
+    throw new Error('Queue claim failed');
   }
   return (data ?? []) as JobQueueRow[];
 }
 
-export async function markJobDone(jobId: string): Promise<void> {
-  const db = createServiceClient();
-  await db.from('job_queue').update({ status: 'done', locked_at: null }).eq('id', jobId);
+// A late worker must never acknowledge a lease that another worker reclaimed.
+async function finish(job: JobQueueRow, values: Partial<JobQueueRow>): Promise<void> {
+  if (!job.locked_at) throw new Error('Missing job lease');
+  const { data, error } = await createServiceClient().from('job_queue')
+    .update({ ...values, locked_at: null }).eq('id', job.id)
+    .eq('status', 'processing').eq('locked_at', job.locked_at).select('id').single();
+  if (error || !data) throw new Error('Queue update failed or lease expired');
 }
 
-export async function markJobFailed(jobId: string, errorMessage: string): Promise<void> {
-  const db = createServiceClient();
-  await db
-    .from('job_queue')
-    .update({ status: 'failed', locked_at: null, last_error: errorMessage.slice(0, 2000) })
-    .eq('id', jobId);
+export function markJobDone(job: JobQueueRow): Promise<void> {
+  return finish(job, { status: 'done', last_error: null });
+}
+
+export function markJobFailed(job: JobQueueRow, message: string): Promise<void> {
+  return finish(job, { status: 'failed', attempts: job.attempts + 1, last_error: message.slice(0, 2000) });
 }
 
 /**
@@ -83,22 +92,16 @@ export async function rescheduleJob(
   errorMessage: string | null,
   countAttempt: boolean
 ): Promise<void> {
-  const db = createServiceClient();
   const attempts = countAttempt ? job.attempts + 1 : job.attempts;
 
   if (countAttempt && attempts >= job.max_attempts) {
-    await markJobFailed(job.id, errorMessage ?? 'Max attempts exceeded');
+    await markJobFailed(job, errorMessage ?? 'Max attempts exceeded');
     return;
   }
 
-  await db
-    .from('job_queue')
-    .update({
-      status: 'pending',
-      locked_at: null,
-      attempts,
-      run_after: new Date(Date.now() + delayMs).toISOString(),
-      last_error: errorMessage ? errorMessage.slice(0, 2000) : job.last_error,
-    })
-    .eq('id', job.id);
+  await finish(job, {
+    status: 'pending', attempts,
+    run_after: new Date(Date.now() + delayMs).toISOString(),
+    last_error: errorMessage ? errorMessage.slice(0, 2000) : job.last_error,
+  });
 }

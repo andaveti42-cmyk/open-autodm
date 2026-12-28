@@ -9,10 +9,16 @@ import type { AutomationFromDB } from "@/hooks/useAutomations";
 const TYPE_CONFIG: Record<string, { label: string; icon: React.ComponentType<{ className?: string }>; className: string }> = {
     comment_dm: { label: "Comment → DM", icon: MessageCircle, className: "bg-[#F97316]/10 text-[#F97316]" },
     dm_reply: { label: "DM Reply", icon: Send, className: "bg-blue-500/10 text-blue-500" },
+    story_mention: { label: "Story Mention", icon: ImageIcon, className: "bg-pink-500/10 text-pink-500" },
+    share_to_story: { label: "Share to DM", icon: Send, className: "bg-violet-500/10 text-violet-500" },
+    follow: { label: "Follow to DM", icon: Send, className: "bg-cyan-500/10 text-cyan-500" },
     story_reply: { label: "Story Reply", icon: ImageIcon, className: "bg-emerald-500/10 text-emerald-500" },
 };
 
 function triggerDescription(automation: AutomationFromDB): string {
+    if (automation.type === "story_mention") return "Mentioned in a Story";
+    if (automation.type === "share_to_story") return "Post or reel shared to a Story";
+    if (automation.type === "follow") return "New follower";
     const keywords = automation.keywords;
     if (!keywords || keywords.length === 0 || keywords.includes("*ANY*")) {
         return "Any trigger";
@@ -224,3 +230,4 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
         </div>
     );
 }
+

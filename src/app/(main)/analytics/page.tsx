@@ -17,6 +17,7 @@ import {
 } from "recharts";
 import { Loader2, MessageCircle, Send, Image as ImageIcon, Users, UserCheck, AlertTriangle, ChartNoAxesColumn } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LinkStats } from '@/components/dashboard/LinkStats';
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useActiveAccount } from "@/hooks/useActiveAccount";
 
@@ -149,6 +150,7 @@ export default function AnalyticsPage() {
                 </div>
             </div>
 
+            {accountId && <LinkStats accountId={accountId} automationId={automationId} from={from} to={to}/>}
             {isLoading || !data ? (
                 <div className="py-24 flex justify-center">
                     <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />

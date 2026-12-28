@@ -1,4 +1,5 @@
 "use client";
+import { EVENT_TITLES } from '../constants';
 import { motion, AnimatePresence } from "framer-motion";
 import { useState } from "react";
 import {
@@ -120,7 +121,6 @@ function KeywordInput({ keywords, onChange, anyMode, onAnyModeChange, copy }: {
             <div className="inline-flex items-center bg-muted rounded-lg p-0.5">
                 {[
                     { label: copy.keywordModeSpecific, value: false },
-                    { label: copy.keywordModeAny, value: true },
                 ].map(opt => (
                     <button
                         key={String(opt.value)}
@@ -348,17 +348,16 @@ function ResponseBlock({ res, idx, onUpdate, onDelete }: {
 /* ═══════════════════════ Main ConfigureStep ═══════════════════════ */
 export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: ConfigureStepProps) {
     const [phonePhase, setPhonePhase] = useState<"initial" | "clicked" | "followed">("initial");
-    const [repliesSaved, setRepliesSaved] = useState(data.customReplies.length > 0);
-    const [commentInput, setCommentInput] = useState("");
 
     const flowType = data.type ?? "comment-dm";
     const isComment = flowType === "comment-dm";
-    const isStory = flowType === "story-reply";
+    const eventTitle = EVENT_TITLES[flowType];
+    const isStory = flowType === "story-reply" || flowType === "story-mention";
     const copy = TYPE_COPY[flowType] ?? TYPE_COPY["comment-dm"]!;
 
     const isAnyMode = data.keywordsAnyMode ?? data.keywords.length === 0;
     const previewKeywords = isAnyMode ? ["😍", "🔥✨", "❤️🙌"] : data.keywords.slice(0, 3);
-    const previewTriggerText = isAnyMode ? (isStory ? "Love this! 🔥" : "Hey! 👋") : (data.keywords[0] ?? "DIET");
+    const previewTriggerText = eventTitle ?? (isAnyMode ? (isStory ? "Love this! 🔥" : "Hey! 👋") : (data.keywords[0] ?? "DIET"));
 
     const addResponse = (type: "text" | "card") => {
         onUpdate({
@@ -382,13 +381,6 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
 
     const deleteResponse = (idx: number) => {
         onUpdate({ dmResponses: data.dmResponses.filter((_, i) => i !== idx) });
-    };
-
-    const addCommentReply = () => {
-        const t = commentInput.trim();
-        if (!t) return;
-        onUpdate({ customReplies: [...data.customReplies, t] });
-        setCommentInput("");
     };
 
     const canAddMoreResponses =
@@ -437,55 +429,42 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
 
                 {/* Trigger */}
                 <section className="space-y-2.5">
-                    <SectionHeader title={copy.triggerTitle} />
+                    <SectionHeader title={eventTitle ?? copy.triggerTitle} />
+                    {eventTitle ? <p className="text-sm text-muted-foreground">
+                        {flowType === "story-mention" ? "Uses the Story mention attachment. No keyword required." : "Draft only. Meta access and private reply support have not been verified. No messages will be sent."}
+                    </p> : (
                     <KeywordInput
                         keywords={data.keywords}
                         onChange={kws => onUpdate({ keywords: kws })}
                         anyMode={isAnyMode}
                         onAnyModeChange={isAny => onUpdate({ keywordsAnyMode: isAny })}
                         copy={copy}
-                    />
+                    />)}
+                    {flowType === "dm-reply" && (
+                        <label className="block space-y-2 pt-2 text-sm">
+                            <span className="font-medium">Repeat replies per person</span>
+                            <select className="w-full rounded-lg border bg-background p-2"
+                                value={data.dmCooldownMinutes ?? ""}
+                                onChange={e => onUpdate({dmCooldownMinutes: e.target.value ? Number(e.target.value) : null})}>
+                                <option value="">Once per person</option>
+                                {[...new Set([15, 60, 360, 1440, 10080, ...(data.dmCooldownMinutes ? [data.dmCooldownMinutes] : [])])]
+                                    .sort((a,b) => a-b).map(m => <option key={m} value={m}>
+                                        After {m % 1440 === 0 ? m / 1440 + (m === 1440 ? ' day' : ' days') :
+                                            m % 60 === 0 ? m / 60 + (m === 60 ? ' hour' : ' hours') : m + ' minutes'}
+                                    </option>)}
+                            </select>
+                            <span className="block text-xs text-muted-foreground">
+                                Only a new matching DM after the interval can start another reply.
+                                Earlier messages are skipped. Active button conversations stay open.
+                            </span>
+                        </label>
+                    )}
                 </section>
 
-                {/* Public comment replies - comment automations only */}
-                {isComment && (
-                    <section className="space-y-2.5">
-                        <SectionHeader title="Public comment reply" />
-                        <p className="text-[12px] text-muted-foreground">
-                            A random line from this list is posted publicly under the trigger comment.
-                        </p>
-
-                        <div className="space-y-1.5">
-                            {data.customReplies.map((r, i) => (
-                                <div key={i} className="flex items-center gap-1.5 group">
-                                    <span className="flex-1 text-[13px] text-foreground bg-muted/40 rounded-lg px-3 py-1.5 truncate">{r}</span>
-                                    <button
-                                        onClick={() => onUpdate({ customReplies: data.customReplies.filter((_, j) => j !== i) })}
-                                        className="opacity-0 group-hover:opacity-100 p-1.5 text-muted-foreground hover:text-destructive transition-all shrink-0"
-                                    >
-                                        <X className="w-3 h-3" />
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-
-                        <div className="flex gap-1.5">
-                            <input
-                                value={commentInput}
-                                onChange={e => setCommentInput(e.target.value)}
-                                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addCommentReply(); } }}
-                                placeholder="Type a reply and press Enter…"
-                                className={inputCls}
-                            />
-                            <button
-                                onClick={() => { addCommentReply(); setRepliesSaved(true); }}
-                                className="w-9 h-9 flex items-center justify-center bg-muted rounded-lg hover:bg-muted/70 transition-colors shrink-0"
-                            >
-                                <Plus className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
-                    </section>
-                )}
+                <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+                    Only specific keywords trigger a reply. Public replies are off. A comment can receive one private reply.
+                    Further messages require a new interaction. Activating a rule does not lift an account hold.
+                </p>
 
                 {/* Auto DM */}
                 <section className="space-y-3">
@@ -691,8 +670,8 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                             postThumbnailUrl={data.postThumbnailUrl}
                             previewComments={previewKeywords}
                             anyMode={isAnyMode}
-                            repliesSaved={repliesSaved || data.customReplies.length > 0}
-                            customReplies={data.customReplies}
+                            repliesSaved={false}
+                            customReplies={[]}
                             creatorProfilePicUrl={creatorProfilePicUrl}
                         />
                     )}
@@ -719,3 +698,4 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
         </div>
     );
 }
+

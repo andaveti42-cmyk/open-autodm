@@ -43,6 +43,7 @@ export type AutomationFlowData = {
     postId: string | null;
     postThumbnailUrl?: string | null;
     postCaption?: string;
+    dmCooldownMinutes?: number | null;
     keywords: string[];
     keywordsAnyMode: boolean;
     customReplies: string[];
@@ -60,13 +61,13 @@ export type AutomationFlowData = {
 const DB_TYPE_TO_FLOW: Record<string, string> = {
     comment_dm: "comment-dm",
     dm_reply: "dm-reply",
-    story_reply: "story-reply",
+    story_reply: "story-reply", story_mention: "story-mention", share_to_story: "share-to-story", follow: "follow",
 };
 
 const DEFAULT_NAMES: Record<string, string> = {
     "comment-dm": "Comment funnel",
     "dm-reply": "DM keyword reply",
-    "story-reply": "Story reply funnel",
+    "story-reply": "Story reply funnel", "story-mention": "Story Mention", "share-to-story": "Share to DM", follow: "Follow to DM",
 };
 
 const defaultFlowData = (): AutomationFlowData => ({
@@ -91,19 +92,20 @@ const defaultFlowData = (): AutomationFlowData => ({
 
 function automationToFlowData(automation: AutomationFromDB): AutomationFlowData {
     const defaults = defaultFlowData();
-    const keywords = automation.keywords ?? [];
+    const keywords = (automation.keywords ?? []).filter(k => k !== "*ANY*");
     return {
         name: automation.name,
         type: DB_TYPE_TO_FLOW[automation.type] ?? automation.type,
         postId: automation.post_id ?? null,
         postThumbnailUrl: automation.post_thumbnail_url ?? null,
         postCaption: automation.post_caption ?? "",
+        dmCooldownMinutes: automation.dm_cooldown_minutes ?? null,
         keywords,
-        keywordsAnyMode: keywords.length === 0,
+        keywordsAnyMode: false,
         customReplies: automation.comment_reply_options.length > 0
             ? automation.comment_reply_options
             : defaults.customReplies,
-        isAutoDmEnabled: automation.dm_opening_message_enabled,
+        isAutoDmEnabled: automation.dm_opening_message_enabled || automation.dm_responses.length > 0,
         dmOpeningMessageEnabled: automation.dm_opening_message_enabled,
         dmOpeningMessage: automation.dm_opening_message || defaults.dmOpeningMessage,
         dmOpeningMessageButtonTitle: automation.dm_opening_message_button_title ?? defaults.dmOpeningMessageButtonTitle,
@@ -181,10 +183,10 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
     };
 
     const buildPayload = (isActive: boolean | null) => {
-        const typeMap: Record<string, "comment_dm" | "dm_reply" | "story_reply"> = {
+        const typeMap: Record<string, "comment_dm" | "dm_reply" | "story_reply" | "story_mention" | "share_to_story" | "follow"> = {
             "comment-dm": "comment_dm",
             "dm-reply": "dm_reply",
-            "story-reply": "story_reply",
+            "story-reply": "story_reply", "story-mention": "story_mention", "share-to-story": "share_to_story", follow: "follow",
         };
         const dbType = typeMap[flowData.type ?? ""] ?? "comment_dm";
         const isComment = dbType === "comment_dm";
@@ -195,6 +197,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
             postId: !isComment || flowData.postId === "all" ? null : flowData.postId,
             postThumbnailUrl: isComment ? flowData.postThumbnailUrl ?? null : null,
             postCaption: isComment ? flowData.postCaption ?? null : null,
+            dmCooldownMinutes: dbType === 'dm_reply' ? flowData.dmCooldownMinutes ?? null : null,
             keywords: !flowData.keywordsAnyMode && flowData.keywords.length > 0 ? flowData.keywords : null,
             // Public comment replies only exist for comment automations
             commentReplyOptions: isComment ? flowData.customReplies : [],
@@ -206,12 +209,33 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
             askToFollowMessage: flowData.askToFollowMessage,
             askToFollowVisitProfileButton: flowData.askToFollowVisitProfileButton,
             askToFollowConfirmButton: flowData.askToFollowConfirmButton,
-            dmResponses: flowData.dmResponses,
+            dmResponses: flowData.isAutoDmEnabled ? flowData.dmResponses : [],
         };
     };
 
     const handleSave = (activate: boolean) => {
         setActivateError(null);
+        if (activate || editAutomation?.is_active) {
+            if (["comment-dm","dm-reply","story-reply"].includes(flowData.type ?? "") && (!flowData.keywords.some(word => word.trim()) || flowData.keywords.includes("*ANY*"))) {
+                setActivateError("Add a specific keyword before activating this automation.");
+                return;
+            }
+            if (!flowData.isAutoDmEnabled) {
+                setActivateError("Enable Auto DM or deactivate the automation. Public replies are disabled.");
+                return;
+            }
+            if (flowData.type === "comment-dm") {
+                const opening = flowData.dmOpeningMessageEnabled && flowData.dmOpeningMessage.trim();
+                if (!opening && flowData.dmResponses[0]?.type === "card") {
+                    setActivateError("Use a text opening message before a card.");
+                    return;
+                }
+                if (opening && flowData.dmResponses.length && !flowData.dmOpeningMessageButtonTitle.trim()) {
+                    setActivateError("Add a reply button. More messages require a tap.");
+                    return;
+                }
+            }
+        }
         setPendingAction(activate ? 'activate' : 'save');
 
         if (isEditMode && editAutomation) {
@@ -223,6 +247,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                 is_active: false,
                 name,
                 keywords,
+                dm_cooldown_minutes: editAutomation.type === "dm_reply" ? flowData.dmCooldownMinutes ?? null : null,
                 comment_reply_options: commentReplyOptions,
                 dm_opening_message_enabled: dmOpeningMessageEnabled,
                 dm_opening_message: dmOpeningMessage,
@@ -426,3 +451,4 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
         </AnimatePresence>
     );
 }
+

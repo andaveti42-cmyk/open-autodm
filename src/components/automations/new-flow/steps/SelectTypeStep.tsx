@@ -17,14 +17,14 @@ const ICONS = {
 
 export function SelectTypeStep({ onSelect, selectedType }: SelectTypeStepProps) {
     return (
-        <div className="flex flex-col items-center justify-center w-full h-full p-6 overflow-y-auto">
+        <div className="flex flex-col items-center justify-start w-full h-full p-6 overflow-y-auto">
             <div className="max-w-2xl w-full mx-auto space-y-8 pb-8">
                 <div className="text-center space-y-1.5 pt-6">
                     <h2 className="text-xl font-heading font-semibold tracking-tight text-foreground">
                         What starts this automation?
                     </h2>
                     <p className="text-[13px] text-muted-foreground max-w-md mx-auto">
-                        Pick a trigger - you&apos;ll configure keywords and replies next.
+                        Choose a trigger, then write your reply.
                     </p>
                 </div>
 

@@ -4,7 +4,7 @@
 
 // ── Automations ─────────────────────────────────────────────────────────────
 
-export type AutomationType = 'comment_dm' | 'dm_reply' | 'story_reply';
+export type AutomationType = 'comment_dm' | 'dm_reply' | 'story_reply' | 'story_mention' | 'share_to_story' | 'follow';
 export type DMResponseType = 'text' | 'card' | 'ask_follow' | 'lead_form';
 
 export interface CardButton {
@@ -35,6 +35,7 @@ export interface AutomationRow {
   post_id: string | null;
   post_thumbnail_url: string | null;
   post_caption: string | null;
+  dm_cooldown_minutes?: number | null;
   keywords: string[] | null;
   comment_reply_options: string[];
   dm_opening_message_enabled: boolean;
@@ -70,6 +71,8 @@ export interface InstagramAccountRow {
 // ── Job queue ───────────────────────────────────────────────────────────────
 
 export interface AutoDmJobPayload {
+  dmCooldownMinutes?: number | null;
+  remainingResponses?: DMResponse[];
   automationId: string;
   instagramAccountId: string; // internal DB UUID
   igAccountIgsid: string; // Meta IGSID of the creator's account
@@ -83,13 +86,14 @@ export interface AutoDmJobPayload {
   messageText: string | null;
   // 2-step flow (opening DM → quick-reply tap → follow-up)
   isFollowUp?: boolean;
+  sessionExpiresAtMs?: number;
   sessionId?: string;
   sessionStep?: number;
 }
 
 export interface JobQueueRow {
   id: string;
-  job_type: 'auto_dm' | 'follow_up';
+  job_type: 'auto_dm' | 'follow_up' | 'operator' | 'link_reminder';
   payload: AutoDmJobPayload;
   dedupe_key: string;
   status: 'pending' | 'processing' | 'done' | 'failed';
@@ -138,6 +142,7 @@ export interface MetaWebhookMessaging {
     mid: string;
     text?: string;
     is_echo?: boolean;
+    attachments?: Array<{ type?: string }>;
     quick_reply?: { payload: string };
     /** Present when the message is a reply to one of the account's stories. */
     reply_to?: { story?: { id?: string; url?: string }; mid?: string };
