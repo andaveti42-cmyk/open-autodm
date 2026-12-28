@@ -475,7 +475,15 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
 
                 {isComment && isAnyMode ? (
                     <>
-                    <label className="block space-y-2 text-sm">
+                    <div className="flex gap-2">
+                        {[false,true].map(instant => <button key={String(instant)} type="button"
+                            aria-pressed={!!data.instantLink === instant}
+                            className="rounded-lg border px-3 py-2 text-sm aria-pressed:bg-foreground aria-pressed:text-background"
+                            onClick={() => onUpdate({instantLink:instant})}>
+                            {instant ? "Direct link" : "Auto DM"}
+                        </button>)}
+                    </div>
+                    {data.instantLink && <label className="block space-y-2 text-sm">
                         Link to send privately · All comments, including emojis 🔥 ❤️
                         <input type="url" placeholder="https://example.com" aria-label="Link to send privately" maxLength={1000}
                             className="block w-full rounded-lg border bg-background p-3"
@@ -485,7 +493,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                             Each new comment or reply gets one private message with this link, including repeat commenters.
                             This takes priority over keyword rules. Save pauses delivery. Activate requires an approved account.
                         </span>
-                    </label>
+                    </label>}
                     <section className="space-y-2 text-sm">
                         <label htmlFor="public-reply">Public reply after DM · optional</label>
                         <div className="flex flex-wrap gap-2">
@@ -506,6 +514,11 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                     Further messages require a new interaction. Activating a rule does not lift an account hold.
                 </p>
 
+                </>}
+                {!(isComment && isAnyMode && data.instantLink) && <>
+                {isComment && isAnyMode && <p className="text-xs text-muted-foreground">
+                    Every new comment, including emojis, triggers one private message. Additional responses require a button tap.
+                </p>}
                 {/* Auto DM */}
                 <section className="space-y-3">
                     <SectionHeader
@@ -571,7 +584,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                                                             placeholder="Send me the link"
                                                             className={inputCls}
                                                         />
-                                                        <p className="text-[10px] text-muted-foreground">Max 20 characters (Instagram limit). Leave empty to send responses immediately.</p>
+                                                        <p className="text-[10px] text-muted-foreground">Max 20 characters (Instagram limit). Leave empty to send only the opening message.</p>
                                                     </div>
                                                 </div>
                                             </motion.div>
@@ -719,7 +732,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                     )}
                     {isStory && <StoryPhone keyword={previewTriggerText} />}
 
-                    {isComment && isAnyMode ? (
+                    {isComment && isAnyMode && data.instantLink ? (
                         <p className="max-w-64 break-all rounded-2xl bg-blue-600 p-4 text-white">{data.commentLink || "Enter an HTTPS link"}</p>
                     ) : data.isAutoDmEnabled && (
                         <DMConversationPhone

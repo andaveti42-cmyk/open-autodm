@@ -2,7 +2,7 @@
  * Automations CRUD - update + delete a single automation.
  */
 
-import { isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
+import { isCommentLink, commentFlowError, validPublicReply } from '@/lib/automation/commentLink';
 import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -72,11 +72,12 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
   if (isCommentLink(patch.keywords) && (replies.length > 1 || !replies.every(validPublicReply))) {
     return Response.json({error:'Public replies must be short and contain no links.'}, {status:400});
   }
-  if ((patch.is_active ?? existing.is_active) && !(existing.type === 'comment_dm' &&
-      isCommentLink(patch.keywords) && patch.dm_opening_message_enabled &&
-      validCommentLink(patch.dm_opening_message) && patch.dm_opening_message_button_title === null &&
-      patch.dm_opening_message_button_link === null && patch.dm_responses?.length === 0)) {
-    return Response.json({ error: 'Open the editor and enter an HTTPS link to activate Any comment.' }, { status: 409 });
+  if (patch.is_active ?? existing.is_active) {
+    const issue = commentFlowError(patch.dm_opening_message_enabled, patch.dm_opening_message,
+      patch.dm_opening_message_button_title, patch.ask_to_follow_enabled, patch.dm_responses);
+    if (existing.type !== 'comment_dm' || !isCommentLink(patch.keywords) || patch.dm_opening_message_button_link !== null ||
+        patch.dm_opening_message_button_title === undefined || issue)
+      return Response.json({error:issue ?? 'Choose Any comment to activate.'}, {status:409});
   }
   if (parsed.data.dm_cooldown_minutes != null && existing.type !== 'dm_reply') {
     return Response.json({error:'Repeat replies require a Direct message rule.'}, {status:400});

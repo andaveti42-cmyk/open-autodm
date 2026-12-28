@@ -1036,3 +1036,21 @@ test('public reply never includes the private link or comment text',async()=>{
   }
   assert.deepEqual(sent,[{message:'❤️'},{message:'Ուղարկեցի անձնական նամակով 📩'}]);
 });
+
+test('Any comment creates a separate reveal button session for each comment',async()=>{
+  const f=fixture({automation:{keywords:['*ANY_LINK*'],ask_to_follow_enabled:true}});
+  const run=f.load('@/lib/automation/processJob').processAutoDmJob;
+  for(const id of ['a','b']) await run({...f.payload,triggerEventId:id},1);
+  assert.equal(f.sends.length,2);
+  assert.deepEqual(f.db.tables.automation_sessions.map(s=>s.source_comment_id),['a','b']);
+  assert.equal(f.sends[0].args[4].title,'Send me the link');
+});
+test('Any comment allows cards after a tap and immediate text without a tap',()=>{
+  const {commentFlowError:validate}=sourceLoader()('@/lib/automation/commentLink');
+  const cards=[{type:'card',cardTitle:'Next',content:'',cardButtons:[{title:'Open',link:'https://example.org'}]}];
+  assert.equal(validate(true,'Hi','Show',true,cards),null);
+  assert.ok(validate(false,'',null,false,cards));
+  assert.ok(validate(true,'Hi','',true,cards));
+  assert.equal(validate(false,'',null,false,[{type:'text',content:'Hi'}]),null);
+  assert.equal(validate(true,'Hello',null,false,[]),null);
+});

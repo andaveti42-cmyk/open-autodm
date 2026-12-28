@@ -1,4 +1,4 @@
-import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
+import { isCommentLink, commentFlowError } from '@/lib/automation/commentLink';
 import { DeliveryStop, replyAfterDm } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -161,10 +161,10 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 
   const commentLink = payload.triggerType === 'comment' && automation.type === 'comment_dm' &&
     isCommentLink(automation.keywords);
-  if (commentLink && (!validCommentLink(automation.dm_opening_message) ||
-      !automation.dm_opening_message_enabled || automation.dm_opening_message_button_title ||
-      automation.dm_opening_message_button_link || automation.dm_responses?.length)) {
-    throw new DeliveryStop('Invalid comment link rule');
+  if (commentLink && (automation.dm_opening_message_button_link || commentFlowError(
+      automation.dm_opening_message_enabled, automation.dm_opening_message, automation.dm_opening_message_button_title,
+      automation.ask_to_follow_enabled, automation.dm_responses))) {
+    throw new DeliveryStop('Invalid comment flow');
   }
   if (!payload.remainingResponses && !commentLink) {
     const { data: previous, error } = await db.from('dm_sent_log')
@@ -218,7 +218,15 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 
   await markJobStatus(db, payload, 'processing', null);
 
-  // Public acknowledgements require a successful private delivery.
+  const acknowledgeComment = async () => {
+    if (commentLink && automation.comment_reply_options?.length === 1) {
+      try {
+        await replyAfterDm(payload.triggerEventId, accessToken, automation.comment_reply_options[0]!);
+      } catch {
+        logger.warn({ jobId: payload.triggerEventId }, 'Optional public reply failed after DM');
+      }
+    }
+  };
   // Compose + send the opening DM ─────────────────────────────────────
   if (!automation.dm_opening_message_enabled || !automation.dm_opening_message.trim()) {
     // Opening message is off - the FIRST response becomes the initial DM.
@@ -268,6 +276,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
       logger.error({ err: directLogError }, 'Failed to insert dm_sent_log entry (direct response)');
     }
     await markJobStatus(db, payload, 'sent', null, new Date());
+    await acknowledgeComment();
     await db.rpc('increment_automation_dms_sent', { automation_id: payload.automationId });
     if (payload.triggerType !== 'comment') {
       await deliverRemaining(db, payload, responses.filter(hasResponseContent).slice(1), accessToken, job);
@@ -298,6 +307,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
         automation_id: payload.automationId,
         instagram_account_id: payload.instagramAccountId,
         audience_ig_user_id: payload.triggerUserId,
+        ...(commentLink ? {source_comment_id: payload.triggerEventId} : {}),
         source_post_id: payload.postId ?? null,
         current_step: 1,
         response_snapshot: getFollowUpResponses(automation),
@@ -376,13 +386,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 
   await markJobStatus(db, payload, 'sent', null, new Date());
 
-  if (commentLink && automation.comment_reply_options?.length === 1) {
-    try {
-      await replyAfterDm(payload.triggerEventId, accessToken, automation.comment_reply_options[0]!);
-    } catch {
-      logger.warn({ jobId: payload.triggerEventId }, 'Optional public reply failed after DM');
-    }
-  }
+  await acknowledgeComment();
 
   if (sessionId) {
     await db.from('dm_logs').insert({

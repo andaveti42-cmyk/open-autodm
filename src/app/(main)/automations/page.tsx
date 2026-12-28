@@ -72,7 +72,7 @@ export default function AutomationsPage() {
             </div>
 
             <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
-                <strong>Send a link for every comment.</strong> Choose Comment to DM → Any comment, paste your HTTPS link and select Activate. Emojis count too.
+                <strong>Send a link for every comment.</strong> Choose Comment to DM → Any comment. Configure Auto DM or choose Direct link to send a URL immediately. Emojis count too.
             </div>
             <Link href="/flows" className="inline-block text-sm font-semibold underline underline-offset-4">Flow Builder · simulate a draft →</Link>
             {/* Content */}

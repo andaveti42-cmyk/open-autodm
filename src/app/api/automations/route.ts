@@ -3,7 +3,7 @@
  * Identity always from the verified JWT; ownership always checked in SQL.
  */
 
-import { isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
+import { isCommentLink, commentFlowError, validPublicReply } from '@/lib/automation/commentLink';
 import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -105,10 +105,11 @@ export async function POST(request: Request): Promise<Response> {
   if (isCommentLink(data.keywords) && (replies.length > 1 || !replies.every(validPublicReply))) {
     return Response.json({error:'Public replies must be short and contain no links.'}, {status:400});
   }
-  if (data.isActive && !(data.type === 'comment_dm' && isCommentLink(data.keywords) &&
-      data.dmOpeningMessageEnabled && validCommentLink(data.dmOpeningMessage) &&
-      !data.dmOpeningMessageButtonTitle && !data.dmOpeningMessageButtonLink && !data.dmResponses.length)) {
-    return Response.json({ error: 'Only a single HTTPS link for Any comment can be activated.' }, { status: 409 });
+  if (data.isActive) {
+    const issue = commentFlowError(data.dmOpeningMessageEnabled, data.dmOpeningMessage,
+      data.dmOpeningMessageButtonTitle, data.askToFollowEnabled, data.dmResponses);
+    if (data.type !== 'comment_dm' || !isCommentLink(data.keywords) || data.dmOpeningMessageButtonLink || issue)
+      return Response.json({error:issue ?? 'Choose Any comment to activate.'}, {status:409});
   }
 
   const db = createServiceClient();

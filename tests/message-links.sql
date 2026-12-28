@@ -12,6 +12,13 @@ begin
     values('auto_dm','link-test','processing',lease,jsonb_build_object(
     'instagramAccountId',a,'automationId',a,'triggerUserId','visitor','triggerType','comment',
     'postId','post1','triggerEventId','comment1','triggerTimestamp',floor(extract(epoch from now())*1000))) returning id into j;
+  insert into automation_sessions(automation_id,instagram_account_id,audience_ig_user_id,source_comment_id,expires_at)
+    values(a,a,'visitor','first',now()+interval '1 hour'),(a,a,'visitor','second',now()+interval '1 hour');
+  begin
+    insert into automation_sessions(automation_id,instagram_account_id,audience_ig_user_id,source_comment_id,expires_at)
+      values(a,a,'visitor','first',now()+interval '1 hour');
+    raise exception 'Duplicate session accepted';
+  exception when unique_violation then null; end;
   assert not has_table_privilege('authenticated','message_links','select');
   assert not has_function_privilege('anon','record_link_open(uuid)','execute');
   begin

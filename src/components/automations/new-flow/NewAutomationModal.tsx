@@ -1,6 +1,6 @@
 "use client";
 
-import { COMMENT_LINK, isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
+import { COMMENT_LINK, commentFlowError, isCommentLink, validCommentLink, validPublicReply } from '@/lib/automation/commentLink';
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
 import { createPortal } from "react-dom";
@@ -51,6 +51,7 @@ export type AutomationFlowData = {
     keywords: string[];
     keywordsAnyMode: boolean;
     commentLink?: string;
+    instantLink?: boolean;
     customReplies: string[];
     publicReply?: string;
     isAutoDmEnabled: boolean;
@@ -98,6 +99,8 @@ const defaultFlowData = (): AutomationFlowData => ({
 
 function automationToFlowData(automation: AutomationFromDB): AutomationFlowData {
     const defaults = defaultFlowData();
+    const instantLink = isCommentLink(automation.keywords) && automation.dm_opening_message_enabled &&
+        validCommentLink(automation.dm_opening_message) && !automation.dm_opening_message_button_title && !automation.dm_responses.length;
     const keywords = (automation.keywords ?? []).filter(k => k !== "*ANY*" && k !== COMMENT_LINK);
     return {
         name: automation.name,
@@ -108,15 +111,16 @@ function automationToFlowData(automation: AutomationFromDB): AutomationFlowData 
         dmCooldownMinutes: automation.dm_cooldown_minutes ?? null,
         keywords,
         keywordsAnyMode: automation.type === "comment_dm" && isCommentLink(automation.keywords),
-        commentLink: isCommentLink(automation.keywords) ? automation.dm_opening_message : "",
+        instantLink,
+        commentLink: instantLink ? automation.dm_opening_message : "",
         publicReply: isCommentLink(automation.keywords) ? automation.comment_reply_options[0] ?? "" : "",
         customReplies: automation.comment_reply_options.length > 0
             ? automation.comment_reply_options
             : defaults.customReplies,
         isAutoDmEnabled: automation.dm_opening_message_enabled || automation.dm_responses.length > 0,
         dmOpeningMessageEnabled: automation.dm_opening_message_enabled,
-        dmOpeningMessage: automation.dm_opening_message || defaults.dmOpeningMessage,
-        dmOpeningMessageButtonTitle: automation.dm_opening_message_button_title ?? defaults.dmOpeningMessageButtonTitle,
+        dmOpeningMessage: instantLink ? defaults.dmOpeningMessage : automation.dm_opening_message,
+        dmOpeningMessageButtonTitle: instantLink ? defaults.dmOpeningMessageButtonTitle : automation.dm_opening_message_button_title ?? "",
         askToFollowEnabled: automation.ask_to_follow_enabled,
         askToFollowMessage: automation.ask_to_follow_message || defaults.askToFollowMessage,
         askToFollowVisitProfileButton: automation.ask_to_follow_visit_profile_button || defaults.askToFollowVisitProfileButton,
@@ -191,6 +195,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
     };
 
     const anyLink = flowData.type === "comment-dm" && flowData.keywordsAnyMode;
+    const instant = anyLink && flowData.instantLink;
     const deliveryId = editAutomation?.instagram_account_id ?? firstAccountId;
     const delivery = useQuery({
         queryKey: ["queue-summary", deliveryId],
@@ -221,15 +226,15 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
             keywords: anyLink ? [COMMENT_LINK] : !flowData.keywordsAnyMode && flowData.keywords.length > 0 ? flowData.keywords : null,
             // Public comment replies only exist for comment automations
             commentReplyOptions: anyLink ? [flowData.publicReply?.trim() ?? ""].filter(Boolean) : isComment ? flowData.customReplies : [],
-            dmOpeningMessageEnabled: anyLink || (flowData.isAutoDmEnabled && flowData.dmOpeningMessageEnabled),
-            dmOpeningMessage: anyLink ? flowData.commentLink?.trim() ?? "" : flowData.dmOpeningMessage,
-            dmOpeningMessageButtonTitle: anyLink ? null : flowData.dmOpeningMessageButtonTitle || null,
+            dmOpeningMessageEnabled: !!instant || (flowData.isAutoDmEnabled && flowData.dmOpeningMessageEnabled),
+            dmOpeningMessage: instant ? flowData.commentLink?.trim() ?? "" : flowData.dmOpeningMessage,
+            dmOpeningMessageButtonTitle: instant || !flowData.dmOpeningMessageEnabled ? null : flowData.dmOpeningMessageButtonTitle || null,
             dmOpeningMessageButtonLink: null,
-            askToFollowEnabled: !anyLink && flowData.askToFollowEnabled,
+            askToFollowEnabled: !instant && flowData.askToFollowEnabled,
             askToFollowMessage: flowData.askToFollowMessage,
             askToFollowVisitProfileButton: flowData.askToFollowVisitProfileButton,
             askToFollowConfirmButton: flowData.askToFollowConfirmButton,
-            dmResponses: !anyLink && flowData.isAutoDmEnabled ? flowData.dmResponses : [],
+            dmResponses: !instant && flowData.isAutoDmEnabled ? flowData.dmResponses : [],
         };
     };
 
@@ -239,7 +244,13 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
             setActivateError("Public replies can contain words and emojis only. Put the link in the private field.");
             return;
         }
-        if (anyLink && activate && !validCommentLink(flowData.commentLink?.trim())) {
+        if (anyLink && activate && !instant) {
+            const error = flowData.isAutoDmEnabled ? commentFlowError(flowData.dmOpeningMessageEnabled,
+                flowData.dmOpeningMessage, flowData.dmOpeningMessageButtonTitle, flowData.askToFollowEnabled,
+                flowData.dmResponses) : "Enable Auto DM before activating.";
+            if (error) { setActivateError(error); return; }
+        }
+        if (instant && activate && !validCommentLink(flowData.commentLink?.trim())) {
             setActivateError("Enter a valid HTTPS link before activating.");
             return;
         }
