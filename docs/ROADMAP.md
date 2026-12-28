@@ -1,5 +1,11 @@
 # Open AutoDM delivery and growth roadmap
 
+## Implementation constraint for all 12 phases
+
+Use the existing TypeScript, React, Next.js, Supabase PostgreSQL and SQL stack, current dependencies and existing test harnesses. External repositories are read-only examples. Do not copy source, install packages, introduce languages, runtimes, databases, external services, test tools or additional workers. If a requirement cannot be met within this scope, document the gap and discuss it before changing the stack.
+
+For each task, trace the relevant example in detail. Record its input, decision rules, stored state, concurrency behavior, failure handling, edge cases and tests. Compare with our current behavior, identify the missing requirement and write an independent implementation with acceptance tests. Distinguish observed upstream behavior from our own design decisions.
+
 [GitHub reference guide for all 40 checks](GITHUB-REFERENCES.md)
 
 Baseline: 4004493. This is a work plan. Unchecked items are unverified or outstanding. Keep existing features working. Use US English for product copy, errors, and docs. Use synthetic recipients and mocked provider responses in tests.

@@ -14,3 +14,15 @@ Entry format: YYYY-MM-DD UTC | Phase and task | Change and paths | Evidence or b
 - 2026-12-28 | Planning | Added the immediate change logging rule and entry format in AGENTS.md. Next action is a read-only queue baseline for phase 01.
 - 2026-12-28 | Research | Added docs/GITHUB-REFERENCES.md with 23 pinned sources and 40 roadmap mappings. No implementation tasks completed.
 - 2026-12-28 | Research | Linked the guide from docs/ROADMAP.md. All 48 pinned source and license paths responded successfully. Integration testing remains pending.
+
+## Implementation constraint for all 12 phases
+
+Use the existing TypeScript, React, Next.js, Supabase PostgreSQL and SQL stack, current dependencies and existing test harnesses. External repositories are read-only examples. Do not copy source, install packages, introduce languages, runtimes, databases, external services, test tools or additional workers. If a requirement cannot be met within this scope, document the gap and discuss it before changing the stack.
+
+For each task, trace the relevant example in detail. Record its input, decision rules, stored state, concurrency behavior, failure handling, edge cases and tests. Compare with our current behavior, identify the missing requirement and write an independent implementation with acceptance tests. Distinguish observed upstream behavior from our own design decisions.
+
+- 2026-12-28 | Reference scope | Recorded the existing-stack-only rule and per-task analysis checklist.
+
+- 2026-12-28 | Reference scope | Updated docs/ROADMAP.md to apply the constraint across all roadmap checks.
+
+- 2026-12-28 | Reference scope | Updated docs/GITHUB-REFERENCES.md to apply the constraint across all roadmap checks.
