@@ -18,7 +18,19 @@ export const PUBLIC_REPLIES = [
   "Check your DMs! 💌",
   "I’ve sent you a private message! 😊",
   "Just sent it! Check your message requests too 📬",
+  "A message is waiting in your inbox 💌",
+  "I just messaged you! 📩",
+  "Sent you a private message! 😊",
+  "Check your inbox for my DM ❤️",
+  "Thanks for commenting! I sent you a DM 📬",
+  "I just sent you a message 💛",
+  "You’ve got a DM from me! 💌",
+  "Take a peek at your inbox! 📩",
 ] as const;
+
+export function replyOptions(value = '') {
+  return [...new Set(value.split('\n').map(s=>s.trim()).filter(Boolean))];
+}
 
 export function validPublicReply(text: string) {
   return text.length <= 120 && !!text.trim() &&

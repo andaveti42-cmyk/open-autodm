@@ -57,7 +57,7 @@ begin
     insert into job_queue(job_type,dedupe_key,created_at,run_after,payload)
       values(case when item.kind='dm_reply_followup' then 'follow_up' else 'auto_dm' end,
         item.label||'-priority',now()-make_interval(secs=>item.age),now()-make_interval(secs=>item.due),
-        jsonb_build_object('instagramAccountId',a,'triggerUserId',item.visitor,'triggerType',item.kind));
+        jsonb_build_object('instagramAccountId',a,'triggerUserId',item.visitor,'postId','priority-post','triggerType',item.kind));
   end loop;
   foreach expected in array array['old','button','dm','comment'] loop
     select * into picked from claim_guarded_jobs(array[a::text],1);

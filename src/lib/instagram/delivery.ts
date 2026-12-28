@@ -111,15 +111,25 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
   return messageId;
 }
 
-export async function replyAfterDm(commentId: string, token: string, text: string) {
+export async function replyAfterDm(commentId: string, token: string, options: string | string[]) {
   const job = leases.getStore();
   if (!job?.locked_at || !allowedAccount(job.payload.instagramAccountId) ||
       job.job_type !== 'auto_dm' || job.payload.triggerEventId !== commentId ||
-      !/^\d+$/.test(commentId) || !validPublicReply(text)) return;
-  const {data,error} = await createServiceClient().rpc('claim_public_reply', {
-    p_job:job.id, p_lease:job.locked_at, p_text:text,
-  });
-  if (error || data !== true) return;
+      !/^\d+$/.test(commentId)) return;
+  const choices = [...new Set(Array.isArray(options) ? options : [options])].filter(validPublicReply);
+  if (!choices.length || choices.length > 30) return;
+  const db = createServiceClient();
+  let text = '';
+  // The locked SQL claim rejects the last variant. A second distinct candidate suffices.
+  for (let attempt=0; attempt<2 && choices.length; attempt++) {
+    const candidate = choices.splice(Math.floor(Math.random()*choices.length),1)[0]!;
+    const {data,error} = await db.rpc('claim_public_reply', {
+      p_job:job.id, p_lease:job.locked_at, p_text:candidate,
+    });
+    if (error) throw new Error('Public reply reservation unavailable');
+    if (data === true) { text=candidate; break; }
+  }
+  if (!text) return;
   const response = await fetch('https://graph.instagram.com/v23.0/' + commentId + '/replies', {
     method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
     headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},

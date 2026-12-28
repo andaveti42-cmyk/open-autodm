@@ -54,6 +54,8 @@ async function main() {
     console.log('PASS flows.sql');
     await db.query(fs.readFileSync(path.join(__dirname,'message-links.sql'),'utf8'));
     console.log('PASS message-links.sql');
+    await require('./comment-once.cjs')(db,()=>new Client({host:'127.0.0.1',port,user:'postgres',database:'postgres',password}));
+    console.log('PASS 100 competing comments, cross-reel, cross-account and cleanup');
     await require('./reminders.postgres.cjs')(db, new Client({host:'127.0.0.1',port,user:'postgres',database:'postgres',password}));
     console.log('PASS link reminders and concurrent click');
     execFileSync(process.execPath,[path.join(__dirname,'delivery.postgres.cjs')],{

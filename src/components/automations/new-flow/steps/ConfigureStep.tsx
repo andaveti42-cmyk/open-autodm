@@ -1,5 +1,5 @@
 "use client";
-import { PUBLIC_REPLIES, validPublicReply } from "@/lib/automation/commentLink";
+import { PUBLIC_REPLIES, replyOptions, validPublicReply } from "@/lib/automation/commentLink";
 import { EVENT_TITLES } from '../constants';
 import { motion, AnimatePresence } from "framer-motion";
 import { useState } from "react";
@@ -491,22 +491,24 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                             value={data.commentLink ?? ""}
                             onChange={e => onUpdate({ commentLink: e.target.value })} />
                         <span className="block text-xs text-muted-foreground">
-                            Each new comment or reply gets one private message with this link, including repeat commenters.
+                            One private message per person per post or reel, including emoji comments.
                             This takes priority over keyword rules. Save pauses delivery. Activate requires an approved account.
                         </span>
                     </label>}
                     <section className="space-y-2 text-sm">
                         <label htmlFor="public-reply">Public reply after DM · optional</label>
                         <div className="flex flex-wrap gap-2">
-                            {["", "❤️", "👍", ...PUBLIC_REPLIES].map(reply =>
+                            <button type="button" className="rounded-lg border px-3 py-2 font-medium bg-muted"
+                                onClick={()=>onUpdate({publicReply:PUBLIC_REPLIES.join("\n")})}>Rotate 12 English replies</button>
+                            {["", "❤️", "👍", ...PUBLIC_REPLIES.slice(0,2)].map(reply =>
                                 <button type="button" key={reply} aria-pressed={(data.publicReply ?? "") === reply}
                                     className="rounded-lg border px-3 py-2 text-left aria-pressed:bg-foreground aria-pressed:text-background"
                                     onClick={() => onUpdate({publicReply:reply})}>{reply || "No reply"}</button>)}
                         </div>
-                        <input id="public-reply" className="block w-full rounded-lg border bg-background p-3"
-                            placeholder="Custom reply without links" maxLength={120} value={data.publicReply ?? ""}
+                        <textarea rows={4} id="public-reply" className="block w-full rounded-lg border bg-background p-3"
+                            placeholder="One reply per line" value={data.publicReply ?? ""}
                             onChange={e => onUpdate({publicReply:e.target.value})} />
-                        <p className="text-xs text-muted-foreground">Choose one reply or write your own. It appears under the comment after Instagram accepts the DM. Links stay private.</p>
+                        <p className="text-xs text-muted-foreground">One reply per line, up to 30. After Instagram accepts the DM, one is chosen at random without consecutive repeats when possible. Links stay private.</p>
                     </section>
                     </>
                 ) : <>
@@ -518,7 +520,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                 </>}
                 {!(isComment && isAnyMode && data.instantLink) && <>
                 {isComment && isAnyMode && <p className="text-xs text-muted-foreground">
-                    Every new comment, including emojis, triggers one private message. Additional responses require a button tap.
+                    Only the first eligible comment per person per reel or post triggers a DM. Emojis count. Additional responses require a button tap.
                 </p>}
                 {/* Auto DM */}
                 <section className="space-y-3">
@@ -726,8 +728,8 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                             postThumbnailUrl={data.postThumbnailUrl}
                             previewComments={previewKeywords}
                             anyMode={isAnyMode}
-                            repliesSaved={isAnyMode && validPublicReply(data.publicReply?.trim() ?? "")}
-                            customReplies={data.publicReply?.trim() ? [data.publicReply.trim()] : []}
+                            repliesSaved={isAnyMode && replyOptions(data.publicReply).length > 0}
+                            customReplies={replyOptions(data.publicReply).filter(validPublicReply)}
                             creatorProfilePicUrl={creatorProfilePicUrl}
                         />
                     )}

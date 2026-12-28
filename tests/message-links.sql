@@ -41,13 +41,13 @@ begin
   assert stats.sends=1 and stats.recipients=1 and stats.opens=3 and stats.clicked=1 and stats.post_id='post1';
   assert not exists(select 1 from link_stats(gen_random_uuid(),a,now()-interval '1 hour',now()+interval '1 hour',null));
   assert not exists(select 1 from link_stats(a,a,now()-interval '1 hour',now()+interval '1 hour',gen_random_uuid()));
-  -- A second comment by this visitor is eligible only for explicit link rules.
+  -- A second reel can receive a new private reply.
   update automations set keywords=array['*ANY_LINK*'],dm_opening_message='https://example.org' where id=a;
   update instagram_accounts set delivery_after=null where id=a;
   insert into dm_sent_log(instagram_account_id,automation_id,trigger_user_id,trigger_event_id)
     values(a,a,'visitor','comment1') on conflict do nothing;
   insert into job_queue(job_type,dedupe_key,status,locked_at,payload)
-    select 'auto_dm','link-second','processing',lease,payload||'{"triggerEventId":"comment2"}'::jsonb
+    select 'auto_dm','link-second','processing',lease,payload||'{"triggerEventId":"comment2","postId":"post2"}'::jsonb
     from job_queue where id=j returning id into j;
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
   assert result ? 'ticket',result::text;
@@ -61,10 +61,12 @@ begin
   update instagram_accounts set delivery_after=null where id=a;
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
   assert result ? 'ticket',result::text;
-  update automations set comment_reply_options=array['❤️'] where id=a;
+  update instagram_accounts set last_public_reply='👍' where id=a;
+  update automations set comment_reply_options=array['❤️','👍'] where id=a;
   assert not claim_public_reply(j,lease,'❤️');
   assert finish_delivery((result->>'ticket')::uuid,true,null);
   assert not claim_public_reply(j,lease,'wrong');
+  assert not claim_public_reply(j,lease,'👍');
   assert claim_public_reply(j,lease,'❤️');
   assert not claim_public_reply(j,lease,'❤️');
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');

@@ -74,7 +74,7 @@ export default function AutomationsPage() {
 
             {activeTab === "automations" && <>
             <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
-                <strong>Send a link for every comment.</strong> Choose Comment to DM → Any comment. Configure Auto DM or choose Direct link to send a URL immediately. Emojis count too.
+                <strong>One DM per person per post or reel.</strong> Choose Comment to DM → Any comment. Configure Auto DM or choose Direct link to send a URL immediately. Emojis count too.
             </div>
             <Link href="/flows" className="inline-block text-sm font-semibold underline underline-offset-4">Flow Builder · simulate a draft →</Link>
             </>}

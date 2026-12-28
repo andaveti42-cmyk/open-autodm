@@ -113,7 +113,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'Repeat replies require a Direct message rule.' }, {status:400});
   }
   const replies = data.commentReplyOptions ?? [];
-  if (isCommentLink(data.keywords) && (replies.length > 1 || !replies.every(validPublicReply))) {
+  if (isCommentLink(data.keywords) && (replies.length > 30 || new Set(replies).size !== replies.length || !replies.every(validPublicReply))) {
     return Response.json({error:'Public replies must be short and contain no links.'}, {status:400});
   }
   if (data.isActive) {

@@ -463,6 +463,7 @@ test('explicit link mode handles emoji and nested replies, excludes own comments
   const event=commentEvent('🔥');
   assert.equal(await run(event),1);
   const value=event.entry[0].changes[0].value;
+  value.media.id='different-post';
   Object.assign(value,{id:'second',parent_id:'parent',text:null});
   assert.equal(await run(event),1);
   value.from.id='business';
@@ -1037,10 +1038,10 @@ test('public reply never includes the private link or comment text',async()=>{
   assert.deepEqual(sent,[{message:'❤️'},{message:'Ուղարկեցի անձնական նամակով 📩'}]);
 });
 
-test('Any comment creates a separate reveal button session for each comment',async()=>{
+test('Any comment creates separate reveal sessions on different reels',async()=>{
   const f=fixture({automation:{keywords:['*ANY_LINK*'],ask_to_follow_enabled:true}});
   const run=f.load('@/lib/automation/processJob').processAutoDmJob;
-  for(const id of ['a','b']) await run({...f.payload,triggerEventId:id},1);
+  for(const id of ['a','b']) await run({...f.payload,postId:id,triggerEventId:id},1);
   assert.equal(f.sends.length,2);
   assert.deepEqual(f.db.tables.automation_sessions.map(s=>s.source_comment_id),['a','b']);
   assert.equal(f.sends[0].args[4].title,'Send me the link');
@@ -1072,4 +1073,29 @@ test('only explicit comment rate-limit rejections release a ticket for a bounded
     assert.equal(blocked.calls[1].name,'finish_delivery');
     assert.equal(blocked.calls[1].args.p_accepted,false);
   }
+});
+
+test('same user and post share a queue key across distinct comments, old events do not claim it',async()=>{
+  const f=fixture({automation:{keywords:['*ANY_LINK*']}});
+  const run=f.load('@/lib/automation/processWebhook').processWebhookPayload;
+  const e=commentEvent('🔥'),v=e.entry[0].changes[0].value;
+  f.db.tables.instagram_accounts[0].delivery_since=new Date(Date.now()-60000).toISOString();
+  v.timestamp=e.entry[0].time-3600;
+  assert.equal(await run(e),0);
+  delete v.timestamp;
+  await run(e); v.id='second'; await run(e);
+  const [first,second]=f.db.tables.job_queue;
+  assert.equal(first.dedupe_key,second.dedupe_key);
+  assert.notEqual(first.payload.triggerEventId,second.payload.triggerEventId);
+});
+test('reply pools trim duplicates and never issue two posts after a rejected candidate',async()=>{
+  let claims=0,posts=0;
+  const load=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>({rpc:async()=>({data:++claims===2})})}},
+    {fetch:async()=>{posts++;return {ok:true,json:async()=>({id:'1'})}}});
+  const {replyOptions,PUBLIC_REPLIES}=load('@/lib/automation/commentLink');
+  assert.equal(replyOptions(' OK\nOK\n  ').length,1);
+  const guard=load('@/lib/instagram/delivery');
+  await guard.withDeliveryLease({id:'job',job_type:'auto_dm',locked_at:'time',payload:{instagramAccountId:'account',triggerEventId:'123'}},
+    ()=>guard.replyAfterDm('123','fixture',PUBLIC_REPLIES));
+  assert.equal(posts,1);assert.equal(claims,2);
 });

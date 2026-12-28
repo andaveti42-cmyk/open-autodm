@@ -219,9 +219,9 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
   await markJobStatus(db, payload, 'processing', null);
 
   const acknowledgeComment = async () => {
-    if (commentLink && automation.comment_reply_options?.length === 1) {
+    if (commentLink && automation.comment_reply_options?.length) {
       try {
-        await replyAfterDm(payload.triggerEventId, accessToken, automation.comment_reply_options[0]!);
+        await replyAfterDm(payload.triggerEventId, accessToken, automation.comment_reply_options);
       } catch {
         logger.warn({ jobId: payload.triggerEventId }, 'Optional public reply failed after DM');
       }

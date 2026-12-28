@@ -108,7 +108,7 @@ export async function processWebhookPayload(body: MetaWebhookBody): Promise<numb
     if (entry.changes?.length) {
       for (const change of entry.changes) {
         if (change.field === 'comments') {
-          enqueued += await processCommentEvent(igAccount.id as string, entry.id, change.value, entry.time);
+          enqueued += await processCommentEvent(igAccount.id as string, entry.id, change.value, entry.time, Date.parse(igAccount.delivery_since));
         } else {
           debugLog('webhook', 'info', 'change_field_ignored', 'skipped', `Ignoring change field "${change.field}"`, {
             field: change.field,
@@ -135,7 +135,8 @@ async function processCommentEvent(
   instagramAccountId: string,
   igAccountIgsid: string,
   comment: MetaCommentChangeValue,
-  entryTime: number
+  entryTime: number,
+  deliverySince: number
 ): Promise<number> {
   const debugLog = accountDebugLog(instagramAccountId);
   // Meta occasionally sends comment events without text (sticker/GIF/emoji-only)
@@ -166,8 +167,8 @@ async function processCommentEvent(
     ageSeconds: Math.round(eventAgeMs / 1000),
   });
 
-  if (!Number.isFinite(eventAgeMs) || eventAgeMs < -60000 || eventAgeMs > MAX_EVENT_AGE_MS) {
-    debugLog('webhook', 'warn', 'window_check', 'skipped', `Comment ${Math.round(eventAgeMs / 3600000)}h old - beyond processing window`, {});
+  if (!Number.isSafeInteger(triggerTimestamp) || triggerTimestamp < deliverySince || eventAgeMs < -60000 || eventAgeMs >= 24 * 60 * 60 * 1000) {
+    debugLog('webhook', 'warn', 'window_check', 'skipped', `Comment outside enabled delivery window`, {});
     return 0;
   }
 
@@ -231,7 +232,7 @@ async function processCommentEvent(
       messageText: null,
     };
 
-    const jobId = await enqueueJob('auto_dm', payload, anyLink ? `comment_event_${instagramAccountId}_${comment.id}` : `comment_${instagramAccountId}_${comment.media.id}_${comment.from.id}`);
+    const jobId = await enqueueJob('auto_dm', payload, `comment_${instagramAccountId}_${comment.media.id}_${comment.from.id}`);
     if (jobId) {
       enqueued += 1;
       capturedAutomationId = capturedAutomationId ?? (automation.id as string);
