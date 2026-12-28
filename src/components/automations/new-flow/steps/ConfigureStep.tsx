@@ -347,6 +347,7 @@ function ResponseBlock({ res, idx, onUpdate, onDelete }: {
 
 /* ═══════════════════════ Main ConfigureStep ═══════════════════════ */
 export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: ConfigureStepProps) {
+    const [preview, setPreview] = useState(false);
     const [phonePhase, setPhonePhase] = useState<"initial" | "clicked" | "followed">("initial");
 
     const flowType = data.type ?? "comment-dm";
@@ -388,9 +389,18 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
         (data.dmOpeningMessageEnabled ? true : data.dmResponses.length < 1);
 
     return (
-        <div className="flex h-full overflow-hidden">
+        <div className="flex flex-col xl:flex-row h-full overflow-hidden">
+            <div role="group" aria-label="Editor view" className="flex shrink-0 gap-1 p-2 border-b border-border xl:hidden">
+                {["Edit", "Preview"].map((label, i) => (
+                    <button key={label} type="button" aria-pressed={preview === (i === 1)}
+                        onClick={() => setPreview(i === 1)}
+                        className="flex-1 rounded-lg py-2 text-sm font-medium text-muted-foreground aria-pressed:bg-foreground aria-pressed:text-background">
+                        {label}
+                    </button>
+                ))}
+            </div>
             {/* ── Left - form ── */}
-            <div className="flex-1 min-w-0 overflow-y-auto p-5 space-y-6 custom-scrollbar">
+            <div className={cn("flex-1 min-h-0 min-w-0 overflow-y-auto p-4 sm:p-5 space-y-6 custom-scrollbar xl:block", preview && "hidden")}>
 
                 {/* Name */}
                 <section className="space-y-2">
@@ -654,7 +664,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
             </div>
 
             {/* ── Right - phones ── */}
-            <div className="hidden xl:flex w-[600px] shrink-0 bg-[#0a0a0b] border-l border-border overflow-hidden relative">
+            <div className={cn("min-h-0 flex-1 xl:flex-none xl:w-[600px] bg-[#0a0a0b] border-l border-border overflow-auto relative xl:flex", preview ? "flex" : "hidden")}>
                 <div
                     className="absolute inset-0 opacity-[0.12] pointer-events-none"
                     style={{ backgroundImage: `radial-gradient(circle at 1px 1px, #fff 1px, transparent 0)`, backgroundSize: "28px 28px" }}
@@ -663,8 +673,9 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                     initial={{ y: 24, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     transition={{ type: "spring", damping: 30, stiffness: 240, delay: 0.05 }}
-                    className="flex items-center justify-center gap-5 w-full h-full p-5"
+                    className="flex flex-wrap items-center justify-center content-center gap-5 w-full min-h-full h-fit my-auto p-3 sm:p-5"
                 >
+                    {!isComment && !isStory && !data.isAutoDmEnabled && <p className="text-sm text-white/80">Enable a DM response in Edit to see its preview.</p>}
                     {isComment && (
                         <CommentsPhone
                             postThumbnailUrl={data.postThumbnailUrl}

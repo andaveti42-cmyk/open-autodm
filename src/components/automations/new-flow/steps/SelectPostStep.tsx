@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { MessageCircle, PlaySquare, Layers, Search, Instagram, Heart } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -85,7 +84,7 @@ export function SelectPostStep({ onSelect, selectedPost, flowName, instagramAcco
                             </p>
                         </div>
                     ) : isLoading ? (
-                        <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
                             {Array.from({ length: 10 }).map((_, i) => (
                                 <div key={i} className="aspect-[4/5] rounded-lg overflow-hidden">
                                     <div className="w-full h-full bg-muted/50 relative overflow-hidden">
@@ -108,17 +107,14 @@ export function SelectPostStep({ onSelect, selectedPost, flowName, instagramAcco
                         </div>
                     ) : (
                         <>
-                            <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
-                                {filteredPosts.map((post, idx) => {
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+                                {filteredPosts.map((post) => {
                                     const isSelected = selectedPost === post.id;
                                     const thumbUrl = post.thumbnail_url ?? post.media_url;
 
                                     return (
-                                        <motion.button
+                                        <button
                                             key={post.id}
-                                            initial={{ opacity: 0, y: 10 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            transition={{ delay: Math.min(idx * 0.03, 0.3) }}
                                             onClick={() => onSelect(post.id, flowName, thumbUrl ?? null, post.caption ?? "")}
                                             className={cn(
                                                 "group relative rounded-lg overflow-hidden cursor-pointer text-left transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
@@ -165,7 +161,7 @@ export function SelectPostStep({ onSelect, selectedPost, flowName, instagramAcco
                                                     </svg>
                                                 </div>
                                             )}
-                                        </motion.button>
+                                        </button>
                                     );
                                 })}
                             </div>

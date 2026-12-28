@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, ArrowLeft, Check, AlertTriangle, Loader2 } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
@@ -296,10 +297,11 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
         : step === 1 ? "Choose a post"
         : isEditMode ? `Edit - ${flowData.name}` : flowData.name || "Configure";
 
-    return (
+    if (typeof document === "undefined") return null;
+    return createPortal(
         <AnimatePresence>
             {isOpen && (
-                <div className="fixed inset-0 z-[200] flex items-center justify-center p-3">
+                <div role="dialog" aria-modal="true" aria-label={stepTitle} className="fixed inset-0 z-[200] flex items-center justify-center sm:p-3">
                     {/* Backdrop */}
                     <motion.div
                         initial={{ opacity: 0 }}
@@ -311,17 +313,17 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
 
                     {/* Modal */}
                     <motion.div
-                        initial={{ opacity: 0, scale: 0.98, y: 12 }}
+                        initial={false}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.98, y: 12 }}
                         transition={{ type: "spring", damping: 30, stiffness: 300 }}
-                        className="relative w-full h-full max-w-[96vw] lg:max-w-6xl max-h-[92vh] bg-background border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden z-10"
+                        className="relative w-full h-full sm:max-w-[96vw] lg:max-w-6xl sm:max-h-[94dvh] bg-background border border-border sm:rounded-xl shadow-2xl flex flex-col overflow-hidden z-10"
                     >
                         {/* The warm thread - top edge */}
                         <div className="h-[2px] w-full ig-thread shrink-0" />
 
                         {/* Header */}
-                        <div className="h-12 shrink-0 border-b border-border flex items-center justify-between px-4 gap-3">
+                        <div className="h-12 shrink-0 border-b border-border flex items-center justify-between px-2 sm:px-4 gap-1 sm:gap-3">
                             <span className="text-[13px] font-semibold text-foreground truncate">{stepTitle}</span>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -333,11 +335,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
 
                                 {step === 2 && (
                                     <>
-                                        {activateError && (
-                                            <span className="text-[12px] text-destructive font-medium max-w-[240px] truncate flex items-center gap-1">
-                                                <AlertTriangle className="w-3 h-3 shrink-0" />{activateError}
-                                            </span>
-                                        )}
+
                                         <button
                                             disabled={isPending}
                                             onClick={() => handleSave(false)}
@@ -349,7 +347,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                                         <button
                                             disabled title="Delivery is paused"
                                             onClick={() => handleSave(true)}
-                                            className="inline-flex items-center gap-1.5 h-8 px-3 text-[13px] font-semibold bg-foreground text-background hover:opacity-90 disabled:opacity-50 rounded-lg transition-opacity"
+                                            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 text-[13px] font-semibold bg-foreground text-background hover:opacity-90 disabled:opacity-50 rounded-lg transition-opacity"
                                         >
                                             {isActivating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                                             {isActivating ? "Activating…" : "Delivery paused"}
@@ -358,23 +356,16 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                                 )}
 
                                 <div className="w-px h-4 bg-border mx-0.5" />
-                                <button onClick={handleClose} className="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-md transition-colors">
+                                <button aria-label="Close automation editor" onClick={handleClose} className="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-md transition-colors">
                                     <X className="w-4 h-4" />
                                 </button>
                             </div>
                         </div>
 
+                        {activateError && <div role="alert" className="flex items-center gap-2 px-4 py-2 text-sm text-destructive"><AlertTriangle className="size-4 shrink-0" />{activateError}</div>}
                         {/* Content */}
-                        <div className="flex-1 overflow-hidden">
-                            <AnimatePresence mode="wait">
-                                <motion.div
-                                    key={step}
-                                    initial={{ opacity: 0, x: 8 }}
-                                    animate={{ opacity: 1, x: 0 }}
-                                    exit={{ opacity: 0, x: -8 }}
-                                    transition={{ duration: 0.15, ease: "easeOut" }}
-                                    className="w-full h-full"
-                                >
+                        <div className="flex-1 min-h-0 overflow-hidden">
+                            <div key={step} className="w-full h-full">
                                     {step === 0 && (
                                         <SelectTypeStep
                                             onSelect={handleTypeSelect}
@@ -399,8 +390,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                                             creatorProfilePicUrl={activeAccount?.profile_picture_url ?? null}
                                         />
                                     )}
-                                </motion.div>
-                            </AnimatePresence>
+                            </div>
                         </div>
 
                         {/* Unsaved-changes confirmation */}
@@ -448,7 +438,6 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                     </motion.div>
                 </div>
             )}
-        </AnimatePresence>
+        </AnimatePresence>, document.body
     );
 }
-

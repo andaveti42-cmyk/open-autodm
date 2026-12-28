@@ -44,7 +44,7 @@ export default function AutomationsPage() {
         <div className="w-full max-w-5xl mx-auto space-y-6 pb-16">
 
             {/* Tabs + new */}
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between flex-wrap gap-3">
                 <div className="inline-flex items-center bg-muted rounded-lg p-0.5">
                     {(["automations", "contacts"] as const).map((tab) => (
                         <button
@@ -75,7 +75,7 @@ export default function AutomationsPage() {
                 <strong>Delivery paused.</strong> You can save drafts and check Instagram connections.
                 New events will not be queued or sent. The log shows past activity.
             </div>
-            <Link href="/flows" className="inline-block text-sm font-semibold underline underline-offset-4">Open visual flow builder →</Link>
+            <Link href="/flows" className="inline-block text-sm font-semibold underline underline-offset-4">Flow Builder · simulate a draft →</Link>
             {/* Content */}
             <div className="min-h-[420px]">
                 {activeTab === "automations" ? (

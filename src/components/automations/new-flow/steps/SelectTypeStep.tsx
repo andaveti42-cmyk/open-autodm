@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { MessageCircle, Send, Image, AtSign } from "lucide-react";
 import { AUTOMATION_TYPES } from "../constants";
 import { cn } from "@/lib/utils";
@@ -29,18 +28,15 @@ export function SelectTypeStep({ onSelect, selectedType }: SelectTypeStepProps) 
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {AUTOMATION_TYPES.map((type, idx) => {
+                    {AUTOMATION_TYPES.map((type) => {
                         const Icon = ICONS[type.iconType as keyof typeof ICONS];
                         const isSelected = selectedType === type.id;
 
                         return (
-                            <motion.button
+                            <button
                                 key={type.id}
                                 disabled={!type.available}
                                 onClick={() => onSelect(type.id)}
-                                initial={{ opacity: 0, y: 8 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: idx * 0.05 }}
                                 className={cn(
                                     "relative group text-left p-4 rounded-xl border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                                     !type.available
@@ -72,7 +68,7 @@ export function SelectTypeStep({ onSelect, selectedType }: SelectTypeStepProps) 
                                         </p>
                                     </div>
                                 </div>
-                            </motion.button>
+                            </button>
                         );
                     })}
                 </div>
