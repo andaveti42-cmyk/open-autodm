@@ -1,5 +1,8 @@
 "use client";
 
+import { COMMENT_LINK, isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
+import { useQuery } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api/client";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, ArrowLeft, Check, AlertTriangle, Loader2 } from "lucide-react";
@@ -47,6 +50,7 @@ export type AutomationFlowData = {
     dmCooldownMinutes?: number | null;
     keywords: string[];
     keywordsAnyMode: boolean;
+    commentLink?: string;
     customReplies: string[];
     isAutoDmEnabled: boolean;
     dmOpeningMessageEnabled: boolean;
@@ -93,7 +97,7 @@ const defaultFlowData = (): AutomationFlowData => ({
 
 function automationToFlowData(automation: AutomationFromDB): AutomationFlowData {
     const defaults = defaultFlowData();
-    const keywords = (automation.keywords ?? []).filter(k => k !== "*ANY*");
+    const keywords = (automation.keywords ?? []).filter(k => k !== "*ANY*" && k !== COMMENT_LINK);
     return {
         name: automation.name,
         type: DB_TYPE_TO_FLOW[automation.type] ?? automation.type,
@@ -102,7 +106,8 @@ function automationToFlowData(automation: AutomationFromDB): AutomationFlowData 
         postCaption: automation.post_caption ?? "",
         dmCooldownMinutes: automation.dm_cooldown_minutes ?? null,
         keywords,
-        keywordsAnyMode: false,
+        keywordsAnyMode: automation.type === "comment_dm" && isCommentLink(automation.keywords),
+        commentLink: isCommentLink(automation.keywords) ? automation.dm_opening_message : "",
         customReplies: automation.comment_reply_options.length > 0
             ? automation.comment_reply_options
             : defaults.customReplies,
@@ -161,11 +166,11 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
     const handleTypeSelect = (type: string) => {
         const name = flowData.name === "New automation" ? (DEFAULT_NAMES[type] ?? flowData.name) : flowData.name;
         if (type === "comment-dm") {
-            updateData({ type, name });
+            updateData({ type, name, keywordsAnyMode: true });
             setStep(1);
         } else {
             // DM / story triggers have no post target - straight to configure
-            updateData({ type, name, postId: "all", postThumbnailUrl: null, postCaption: "" });
+            updateData({ type, name, keywordsAnyMode: false, postId: "all", postThumbnailUrl: null, postCaption: "" });
             setStep(2);
         }
     };
@@ -183,6 +188,18 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
         }
     };
 
+    const anyLink = flowData.type === "comment-dm" && flowData.keywordsAnyMode;
+    const deliveryId = editAutomation?.instagram_account_id ?? firstAccountId;
+    const delivery = useQuery({
+        queryKey: ["queue-summary", deliveryId],
+        enabled: !!deliveryId && isOpen && anyLink,
+        queryFn: () => apiClient<{ hold: string | null; pausedUntil: string | null }>(
+            "/queue-summary?accountId=" + encodeURIComponent(deliveryId!)),
+        retry: 1,
+        refetchInterval: 30000,
+    });
+    const hold = delivery.data?.hold || (delivery.data?.pausedUntil && Date.parse(delivery.data.pausedUntil) > Date.now()
+        ? "Paused until " + new Date(delivery.data.pausedUntil).toLocaleString() : null);
     const buildPayload = (isActive: boolean | null) => {
         const typeMap: Record<string, "comment_dm" | "dm_reply" | "story_reply" | "story_mention" | "share_to_story" | "follow"> = {
             "comment-dm": "comment_dm",
@@ -199,53 +216,38 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
             postThumbnailUrl: isComment ? flowData.postThumbnailUrl ?? null : null,
             postCaption: isComment ? flowData.postCaption ?? null : null,
             dmCooldownMinutes: dbType === 'dm_reply' ? flowData.dmCooldownMinutes ?? null : null,
-            keywords: !flowData.keywordsAnyMode && flowData.keywords.length > 0 ? flowData.keywords : null,
+            keywords: anyLink ? [COMMENT_LINK] : !flowData.keywordsAnyMode && flowData.keywords.length > 0 ? flowData.keywords : null,
             // Public comment replies only exist for comment automations
             commentReplyOptions: isComment ? flowData.customReplies : [],
-            dmOpeningMessageEnabled: flowData.isAutoDmEnabled && flowData.dmOpeningMessageEnabled,
-            dmOpeningMessage: flowData.dmOpeningMessage,
-            dmOpeningMessageButtonTitle: flowData.dmOpeningMessageButtonTitle || null,
+            dmOpeningMessageEnabled: anyLink || (flowData.isAutoDmEnabled && flowData.dmOpeningMessageEnabled),
+            dmOpeningMessage: anyLink ? flowData.commentLink?.trim() ?? "" : flowData.dmOpeningMessage,
+            dmOpeningMessageButtonTitle: anyLink ? null : flowData.dmOpeningMessageButtonTitle || null,
             dmOpeningMessageButtonLink: null,
-            askToFollowEnabled: flowData.askToFollowEnabled,
+            askToFollowEnabled: !anyLink && flowData.askToFollowEnabled,
             askToFollowMessage: flowData.askToFollowMessage,
             askToFollowVisitProfileButton: flowData.askToFollowVisitProfileButton,
             askToFollowConfirmButton: flowData.askToFollowConfirmButton,
-            dmResponses: flowData.isAutoDmEnabled ? flowData.dmResponses : [],
+            dmResponses: !anyLink && flowData.isAutoDmEnabled ? flowData.dmResponses : [],
         };
     };
 
     const handleSave = (activate: boolean) => {
         setActivateError(null);
-        if (activate || editAutomation?.is_active) {
-            if (["comment-dm","dm-reply","story-reply"].includes(flowData.type ?? "") && (!flowData.keywords.some(word => word.trim()) || flowData.keywords.includes("*ANY*"))) {
-                setActivateError("Add a specific keyword before activating this automation.");
-                return;
-            }
-            if (!flowData.isAutoDmEnabled) {
-                setActivateError("Enable Auto DM or deactivate the automation. Public replies are disabled.");
-                return;
-            }
-            if (flowData.type === "comment-dm") {
-                const opening = flowData.dmOpeningMessageEnabled && flowData.dmOpeningMessage.trim();
-                if (!opening && flowData.dmResponses[0]?.type === "card") {
-                    setActivateError("Use a text opening message before a card.");
-                    return;
-                }
-                if (opening && flowData.dmResponses.length && !flowData.dmOpeningMessageButtonTitle.trim()) {
-                    setActivateError("Add a reply button. More messages require a tap.");
-                    return;
-                }
-            }
+        if (anyLink && activate && !validCommentLink(flowData.commentLink?.trim())) {
+            setActivateError("Enter a valid HTTPS link before activating.");
+            return;
         }
+        if (!anyLink && activate) return;
         setPendingAction(activate ? 'activate' : 'save');
 
         if (isEditMode && editAutomation) {
-            const { name, commentReplyOptions, dmOpeningMessageEnabled, dmOpeningMessage, dmOpeningMessageButtonTitle,
+            const { name, postId, commentReplyOptions, dmOpeningMessageEnabled, dmOpeningMessage, dmOpeningMessageButtonTitle,
                 askToFollowEnabled, askToFollowMessage, askToFollowVisitProfileButton,
                 askToFollowConfirmButton, dmResponses, keywords, postThumbnailUrl, postCaption } = buildPayload(null);
             updateMutation.mutate({
                 id: editAutomation.id,
-                is_active: false,
+                is_active: activate,
+                post_id: postId,
                 name,
                 keywords,
                 dm_cooldown_minutes: editAutomation.type === "dm_reply" ? flowData.dmCooldownMinutes ?? null : null,
@@ -344,14 +346,14 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                                             {isSaving && <Loader2 className="w-3 h-3 animate-spin" />}
                                             {isSaving ? "Saving…" : "Save"}
                                         </button>
-                                        <button
-                                            disabled title="Delivery is paused"
-                                            onClick={() => handleSave(true)}
-                                            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 text-[13px] font-semibold bg-foreground text-background hover:opacity-90 disabled:opacity-50 rounded-lg transition-opacity"
+                                        {flowData.type === "comment-dm" && <button
+                                            disabled={isPending}
+                                            onClick={() => { setActivateError(null); anyLink ? handleSave(true) : updateData({ keywordsAnyMode: true }); }}
+                                            className="inline-flex items-center gap-1.5 h-8 px-3 text-[13px] font-semibold bg-foreground text-background hover:opacity-90 disabled:opacity-50 rounded-lg transition-opacity"
                                         >
                                             {isActivating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                                            {isActivating ? "Activating…" : "Delivery paused"}
-                                        </button>
+                                            {isActivating ? "Activating…" : anyLink ? "Activate" : "Any comment"}
+                                        </button>}
                                     </>
                                 )}
 
@@ -362,6 +364,12 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                             </div>
                         </div>
 
+                        {step === 2 && anyLink && (hold || delivery.isError) && (
+                            <div role="status" className="px-4 py-2 text-sm bg-amber-500/10">
+                                {hold ? "Account delivery blocked — " + hold + ". Activating this rule will not clear the block."
+                                    : "Could not verify account delivery. Check the message queue."}
+                            </div>
+                        )}
                         {activateError && <div role="alert" className="flex items-center gap-2 px-4 py-2 text-sm text-destructive"><AlertTriangle className="size-4 shrink-0" />{activateError}</div>}
                         {/* Content */}
                         <div className="flex-1 min-h-0 overflow-hidden">

@@ -41,7 +41,7 @@ export function getEnv(): ServerEnv {
   const publicResult = publicEnvSchema.safeParse({
     NEXT_PUBLIC_SUPABASE_URL: process.env['NEXT_PUBLIC_SUPABASE_URL'],
     NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY'],
-    NEXT_PUBLIC_APP_URL: process.env['NEXT_PUBLIC_APP_URL'],
+    NEXT_PUBLIC_APP_URL: process.env['NEXT_PUBLIC_APP_URL']?.trim() || undefined,
   });
 
   const issues: string[] = [];
@@ -64,7 +64,10 @@ export function getEnv(): ServerEnv {
 
 // Never construct OAuth callbacks from forwarded host headers.
 export function getAppUrl(request?: Request): string {
-  const configured = process.env['NEXT_PUBLIC_APP_URL'];
+  const productionHost = process.env.VERCEL_ENV === 'production'
+    ? process.env.VERCEL_PROJECT_PRODUCTION_URL : undefined;
+  const configured = process.env['NEXT_PUBLIC_APP_URL']?.trim() ||
+    (productionHost ? 'https://' + productionHost : undefined);
   const url = new URL(configured || request?.url || '');
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if ((!configured && !local) || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||

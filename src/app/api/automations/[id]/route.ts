@@ -2,6 +2,7 @@
  * Automations CRUD - update + delete a single automation.
  */
 
+import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
 import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -23,6 +24,7 @@ const UpdateAutomationSchema = z.object({
   dm_opening_message: z.string().optional(),
   dm_opening_message_button_title: z.string().nullable().optional(),
   dm_opening_message_button_link: z.string().nullable().optional(),
+  post_id: z.string().min(1).nullable().optional(),
   post_thumbnail_url: z.string().nullable().optional(),
   post_caption: z.string().nullable().optional(),
   ask_to_follow_enabled: z.boolean().optional(),
@@ -53,12 +55,11 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
     return Response.json({ error: `Validation failed - ${detail}`, details: parsed.error.issues }, { status: 400 });
   }
 
-  if (parsed.data.is_active) return Response.json({ error: 'Delivery paused. Save as a draft.' }, { status: 409 });
   const db = createServiceClient();
 
   const { data: existing, error: fetchError } = await db
     .from('automations')
-    .select('id, user_id, type')
+    .select('id, user_id, type, is_active')
     .eq('id', id)
     .eq('user_id', user.id)
     .single();
@@ -66,6 +67,13 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
     return Response.json({ error: 'Automation not found' }, { status: 404 });
   }
 
+  const patch = parsed.data;
+  if ((patch.is_active ?? existing.is_active) && !(existing.type === 'comment_dm' &&
+      isCommentLink(patch.keywords) && patch.dm_opening_message_enabled &&
+      validCommentLink(patch.dm_opening_message) && patch.dm_opening_message_button_title === null &&
+      patch.dm_opening_message_button_link === null && patch.dm_responses?.length === 0)) {
+    return Response.json({ error: 'Open the editor and enter an HTTPS link to activate Any comment.' }, { status: 409 });
+  }
   if (parsed.data.dm_cooldown_minutes != null && existing.type !== 'dm_reply') {
     return Response.json({error:'Repeat replies require a Direct message rule.'}, {status:400});
   }

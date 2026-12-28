@@ -15,6 +15,7 @@ export {inboxCommand};
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
 import { debugLog, accountDebugLog } from '@/lib/debugLog';
+import { isCommentLink } from '@/lib/automation/commentLink';
 import { keywordMatches } from '@/lib/automation/keywordMatch';
 import { allowedAccount } from '@/lib/instagram/delivery';
 import { enqueueJob } from '@/lib/automation/queue';
@@ -28,6 +29,7 @@ import type {
 
 // Prefer a post-specific rule, then a keyword rule. Stable ID breaks ties.
 function priority(a: { post_id?: string | null; keywords?: string[] | null }) {
+  if (isCommentLink(a.keywords)) return a.post_id ? 5 : 4;
   return (a.post_id ? 2 : 0) + (a.keywords?.length && !a.keywords.includes('*ANY*') ? 1 : 0);
 }
 
@@ -146,14 +148,6 @@ async function processCommentEvent(
   }
   const commentText = comment.text ?? '';
 
-  // Only top-level comments trigger - replies are ignored (incl. our own replies)
-  if (comment.parent_id) {
-    debugLog('webhook', 'info', 'comment_event', 'skipped', `Comment ${comment.id} is a reply - ignored`, {
-      commentId: comment.id,
-    });
-    return 0;
-  }
-
   // Never react to the account's own comments (self-trigger loop guard)
   if (comment.from.id === igAccountIgsid) {
     debugLog('webhook', 'info', 'comment_event', 'skipped', 'Comment authored by the connected account itself - ignored', {});
@@ -208,9 +202,10 @@ async function processCommentEvent(
       continue;
     }
 
-    // Unsolicited catch-all comment replies are disabled in the guarded rollout.
+    const anyLink = isCommentLink(automation.keywords);
+    if (comment.parent_id && !anyLink) continue;
     if (!automation.keywords?.length || automation.keywords.includes('*ANY*')) continue;
-    if (!keywordMatches(commentText, automation.keywords as string[] | null)) {
+    if (!anyLink && !keywordMatches(commentText, automation.keywords as string[] | null)) {
       debugLog('webhook', 'info', 'keyword_match', 'skipped', `Automation ${automation.id}: no keyword match`, {
         automationId: automation.id,
         keywords: automation.keywords ?? null,
@@ -236,7 +231,7 @@ async function processCommentEvent(
       messageText: null,
     };
 
-    const jobId = await enqueueJob('auto_dm', payload, `comment_${instagramAccountId}_${comment.media.id}_${comment.from.id}`);
+    const jobId = await enqueueJob('auto_dm', payload, anyLink ? `comment_event_${instagramAccountId}_${comment.id}` : `comment_${instagramAccountId}_${comment.media.id}_${comment.from.id}`);
     if (jobId) {
       enqueued += 1;
       capturedAutomationId = capturedAutomationId ?? (automation.id as string);

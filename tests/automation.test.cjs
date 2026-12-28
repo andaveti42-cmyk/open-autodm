@@ -23,7 +23,7 @@ function sourceLoader(stubs = {}, globals = {}) {
     const module = { exports: {} };
     cache.set(name, module);
     vm.runInNewContext(output, {
-      module, exports: module.exports, require: load, console, AbortSignal, process: {env: { OUTBOUND_ACCOUNT_IDS: "account" }},
+      module, exports: module.exports, require: load, console, URL, AbortSignal, process: {env: { OUTBOUND_ACCOUNT_IDS: "account" }},
       setTimeout: (fn) => { fn(); return 0; }, ...globals,
     }, { filename });
     return module.exports;
@@ -457,6 +457,17 @@ test('successful request requires approval and explicit Meta message id',async()
   assert.equal(f.calls[1].args.p_accepted,true);
   assert.equal(f.requests[0].url.includes('test-token'),false);
 });
+test('explicit link mode handles emoji and nested replies, excludes own comments',async()=>{
+  const f=fixture({automation:{keywords:['*ANY_LINK*']}});
+  const run=f.load('@/lib/automation/processWebhook').processWebhookPayload;
+  const event=commentEvent('🔥');
+  assert.equal(await run(event),1);
+  const value=event.entry[0].changes[0].value;
+  Object.assign(value,{id:'second',parent_id:'parent',text:null});
+  assert.equal(await run(event),1);
+  value.from.id='business';
+  assert.equal(await run(event),0);
+});
 test('comment without explicit keyword is ignored',async()=>{
   const f=fixture({automation:{keywords:['*ANY*']}});
   const n=await f.load('@/lib/automation/processWebhook').processWebhookPayload(commentEvent('anything'));
@@ -473,6 +484,28 @@ test('Armenian keyword, post priority, one job and no partial word match',async(
   assert.equal(await run(commentEvent('անգին')),0);
   assert.equal(await run(commentEvent('ԳԻՆ՞')),1);
   assert.equal(f.db.tables.job_queue[0].payload.automationId,'target');
+});
+test('comment link sends the URL directly for a new comment and ignores a replay',async()=>{
+  const link='https://example.org/path?a=1&b=2';
+  const f=fixture({automation:{keywords:['*ANY_LINK*'],dm_opening_message:link,
+    dm_opening_message_button_title:null,dm_responses:[]}});
+  f.db.tables.dm_sent_log=[{automation_id:f.payload.automationId,trigger_user_id:f.payload.triggerUserId,
+    trigger_event_id:'earlier',sent_at:new Date().toISOString()}];
+  const run=f.load('@/lib/automation/processJob').processAutoDmJob;
+  await run(f.payload,1);
+  await run(f.payload,1);
+  assert.equal(f.sends.length,1);
+  assert.equal(f.sends[0].args[1].commentId,'comment');
+  assert.equal(f.sends[0].args[2],link);
+});
+test('production origin fallback ignores the request host and rejects invalid configuration',()=>{
+  const env={VERCEL_ENV:'production',VERCEL_PROJECT_PRODUCTION_URL:'example.vercel.app'};
+  const {getAppUrl}=sourceLoader({zod:require('zod')},{process:{env},URL})('@/lib/env');
+  assert.equal(getAppUrl({url:'https://untrusted.example/path'}),'https://example.vercel.app');
+  env.NEXT_PUBLIC_APP_URL='http://example.org/path';
+  assert.throws(()=>getAppUrl());
+  env.NEXT_PUBLIC_APP_URL='https://custom.example/';
+  assert.equal(getAppUrl(),'https://custom.example');
 });
 test('no public reply or unsolicited second DM after comment',async()=>{
   const f=fixture({automation:{dm_opening_message_button_title:'',comment_reply_options:['hello'],dm_responses:pair}});

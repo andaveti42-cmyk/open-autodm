@@ -3,6 +3,7 @@
  * Identity always from the verified JWT; ownership always checked in SQL.
  */
 
+import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
 import { z } from 'zod';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -67,7 +68,7 @@ export async function GET(request: Request): Promise<Response> {
       ask_to_follow_visit_profile_button, ask_to_follow_confirm_button,
       dm_responses, total_dms_sent, created_at, updated_at,
       instagram_account_id,
-      instagram_accounts ( id, username, profile_picture_url )
+      instagram_accounts!automations_instagram_account_id_fkey ( id, username, profile_picture_url )
     `)
     .eq('user_id', user.id);
   if (requestedAccountId) query = query.eq('instagram_account_id', requestedAccountId);
@@ -100,7 +101,11 @@ export async function POST(request: Request): Promise<Response> {
   if (data.dmCooldownMinutes != null && data.type !== 'dm_reply') {
     return Response.json({ error: 'Repeat replies require a Direct message rule.' }, {status:400});
   }
-  if (data.isActive) return Response.json({ error: 'Delivery paused. Save as a draft.' }, { status: 409 });
+  if (data.isActive && !(data.type === 'comment_dm' && isCommentLink(data.keywords) &&
+      data.dmOpeningMessageEnabled && validCommentLink(data.dmOpeningMessage) &&
+      !data.dmOpeningMessageButtonTitle && !data.dmOpeningMessageButtonLink && !data.dmResponses.length)) {
+    return Response.json({ error: 'Only a single HTTPS link for Any comment can be activated.' }, { status: 409 });
+  }
 
   const db = createServiceClient();
 

@@ -70,6 +70,7 @@ export interface CreateAutomationPayload {
 }
 
 export interface UpdateAutomationPayload {
+  post_id?: string | null;
   dm_cooldown_minutes?: number | null;
   is_active?: boolean;
   name?: string;

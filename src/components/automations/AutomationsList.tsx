@@ -20,7 +20,7 @@ function triggerDescription(automation: AutomationFromDB): string {
     if (automation.type === "share_to_story") return "Post or reel shared to a Story";
     if (automation.type === "follow") return "New follower";
     const keywords = automation.keywords;
-    if (!keywords || keywords.length === 0 || keywords.includes("*ANY*")) {
+    if (!keywords || keywords.length === 0 || keywords.includes("*ANY*") || keywords.includes("*ANY_LINK*")) {
         return "Any trigger";
     }
     return `"${keywords[0]}"${keywords.length > 1 ? ` +${keywords.length - 1}` : ""}`;
@@ -149,18 +149,17 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                                 </div>
 
                                 <div className="flex items-center gap-1">
-                                    {/* Toggle - frozen when inactive (activate via edit) */}
+                                    {/* Review inactive rules in the editor before activation */}
                                     <div className="relative group/toggle mr-1">
                                         <button
-                                            onClick={() => isActive ? onToggle(automation.id, isActive) : undefined}
-                                            disabled={!isActive}
+                                            onClick={() => isActive ? onToggle(automation.id, isActive) : onEdit(automation)}
                                             role="switch"
                                             aria-checked={isActive}
                                             className={cn(
                                                 "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-                                                isActive ? "bg-secondary cursor-pointer" : "bg-muted cursor-not-allowed"
+                                                isActive ? "bg-secondary cursor-pointer" : "bg-muted cursor-pointer"
                                             )}
-                                            title={isActive ? "Pause automation" : "Delivery paused"}
+                                            title={isActive ? "Pause automation" : "Edit to activate"}
                                         >
                                             <span className={cn(
                                                 "pointer-events-none inline-block h-4 w-4 translate-y-[2px] rounded-full bg-white shadow-sm transition-transform",
@@ -169,7 +168,7 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                                         </button>
                                         {!isActive && (
                                             <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-max px-2 py-1 text-[10px] font-medium bg-popover border border-border rounded-md shadow-sm opacity-0 group-hover/toggle:opacity-100 transition-opacity pointer-events-none z-10">
-                                                Delivery paused
+                                                Edit to activate
                                             </div>
                                         )}
                                     </div>

@@ -1,3 +1,4 @@
+import { isCommentLink, validCommentLink } from '@/lib/automation/commentLink';
 import { DeliveryStop } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -158,7 +159,14 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
     return;
   }
 
-  if (!payload.remainingResponses) {
+  const commentLink = payload.triggerType === 'comment' && automation.type === 'comment_dm' &&
+    isCommentLink(automation.keywords);
+  if (commentLink && (!validCommentLink(automation.dm_opening_message) ||
+      !automation.dm_opening_message_enabled || automation.dm_opening_message_button_title ||
+      automation.dm_opening_message_button_link || automation.dm_responses?.length)) {
+    throw new DeliveryStop('Invalid comment link rule');
+  }
+  if (!payload.remainingResponses && !commentLink) {
     const { data: previous, error } = await db.from('dm_sent_log')
       .select('sent_at').eq('automation_id', payload.automationId)
       .eq('trigger_user_id', payload.triggerUserId)

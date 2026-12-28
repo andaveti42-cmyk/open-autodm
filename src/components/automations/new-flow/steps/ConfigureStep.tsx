@@ -120,10 +120,12 @@ function KeywordInput({ keywords, onChange, anyMode, onAnyModeChange, copy }: {
         <div className="space-y-2.5">
             <div className="inline-flex items-center bg-muted rounded-lg p-0.5">
                 {[
+                    ...(copy === TYPE_COPY["comment-dm"] ? [{ label: copy.keywordModeAny, value: true }] : []),
                     { label: copy.keywordModeSpecific, value: false },
                 ].map(opt => (
                     <button
                         key={String(opt.value)}
+                        aria-pressed={anyMode === opt.value}
                         onClick={() => onAnyModeChange(opt.value)}
                         className={cn(
                             "h-7 px-3 rounded-[7px] text-[12px] font-medium transition-colors",
@@ -471,6 +473,19 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                     )}
                 </section>
 
+                {isComment && isAnyMode ? (
+                    <label className="block space-y-2 text-sm">
+                        Link to send privately · All comments, including emojis 🔥 ❤️
+                        <input type="url" placeholder="https://example.com" aria-label="Link to send privately" maxLength={1000}
+                            className="block w-full rounded-lg border bg-background p-3"
+                            value={data.commentLink ?? ""}
+                            onChange={e => onUpdate({ commentLink: e.target.value })} />
+                        <span className="block text-xs text-muted-foreground">
+                            Each new comment or reply gets one private message with this link, including repeat commenters.
+                            This takes priority over keyword rules. Save pauses delivery. Activate requires an approved account.
+                        </span>
+                    </label>
+                ) : <>
                 <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
                     Only specific keywords trigger a reply. Public replies are off. A comment can receive one private reply.
                     Further messages require a new interaction. Activating a rule does not lift an account hold.
@@ -661,6 +676,7 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                         )}
                     </AnimatePresence>
                 </section>
+                </>}
             </div>
 
             {/* ── Right - phones ── */}
@@ -688,7 +704,9 @@ export function ConfigureStep({ data, onUpdate, creatorProfilePicUrl }: Configur
                     )}
                     {isStory && <StoryPhone keyword={previewTriggerText} />}
 
-                    {data.isAutoDmEnabled && (
+                    {isComment && isAnyMode ? (
+                        <p className="max-w-64 break-all rounded-2xl bg-blue-600 p-4 text-white">{data.commentLink || "Enter an HTTPS link"}</p>
+                    ) : data.isAutoDmEnabled && (
                         <DMConversationPhone
                             openingEnabled={data.dmOpeningMessageEnabled}
                             openingMessage={data.dmOpeningMessage}
