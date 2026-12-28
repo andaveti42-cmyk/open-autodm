@@ -68,6 +68,7 @@ export async function GET(request: Request): Promise<Response> {
     .maybeSingle();
 
   return Response.json({
+    canManageCredentials: admin,
     configured: !!settings,
     metaAppId: (row?.meta_app_id as string | null) ?? null,
     webhookVerifyToken: admin ? (row?.webhook_verify_token ?? null) : null,

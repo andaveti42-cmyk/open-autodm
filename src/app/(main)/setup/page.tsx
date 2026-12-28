@@ -103,6 +103,7 @@ export default function SetupPage() {
     const selectedAppId = appId.trim() || setup?.metaAppId || "";
 
     const handleSave = () => {
+        if (!setup?.canManageCredentials) return;
         setJustSaved(false);
         setSaveError(null);
         saveMutation.mutate(
@@ -169,6 +170,9 @@ export default function SetupPage() {
 
             {/* Step 2 */}
             <StepCard step={2} title="Save your app credentials" icon={KeyRound} done={configured && !justSaved}>
+                {!setup?.canManageCredentials ? (
+                    <p role="status" className="text-sm text-muted-foreground">{setup ? "Only the setup administrator can edit credentials. Check your account and the current deployment." : "Could not verify setup access. Reload this page to try again."}</p>
+                ) : (<>
                 {configured && (
                     <div className="mb-4 flex items-center gap-2 text-[12px] font-medium text-secondary bg-secondary/10 rounded-lg px-3 py-2.5">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -223,6 +227,7 @@ export default function SetupPage() {
                         {saveMutation.isPending ? "Saving…" : "Save credentials"}
                     </button>
                 </div>
+                </>)}
             </StepCard>
 
             {/* Step 3 */}

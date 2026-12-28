@@ -100,13 +100,18 @@ test('same-app secret updates preserve webhook credentials and identical inputs 
     '@/lib/env':{getEnv:()=>({}),getAppUrl:()=>origin},
     '@/lib/supabase/service':{createServiceClient:()=>db},
     '@/lib/crypto':{safeCompare:(a,b)=>a===b},
-    '@/lib/settings':{getMetaSettings:async fresh=>{assert.equal(fresh,true);return {metaAppSecret:ig,metaFbAppSecret:fb}},saveMetaSettings:async input=>saved.push(input)}
+    '@/lib/settings':{getMetaSettings:async fresh=>{if(fresh!==undefined) assert.equal(fresh,true);return {metaAppSecret:ig,metaFbAppSecret:fb}},saveMetaSettings:async input=>saved.push(input)}
   };
   const source=fs.readFileSync('src/app/api/setup/route.ts','utf8');
   const env={SETUP_ADMIN_USER_ID:'me'};
   new Function('exports','require','process',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(out,k=>mocks[k],{env});
   const post=metaAppSecret=>out.POST(new Request(origin+'/api/setup',{method:'POST',body:JSON.stringify({metaAppId:'123456',metaAppSecret})}));
+  const status=async()=> (await out.GET(new Request(origin+'/api/setup'))).json();
+  assert.equal((await status()).canManageCredentials,true);
   env.SETUP_ADMIN_USER_ID='other';
+  const restricted=await status();
+  assert.equal(restricted.canManageCredentials,false);
+  assert.equal(restricted.webhookVerifyToken,null);
   assert.equal((await post(ig)).status,403);
   env.SETUP_ADMIN_USER_ID='me';
   assert.equal((await (await post(ig)).json()).unchanged,true);

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api/client';
 
 export interface SetupStatus {
+  canManageCredentials: boolean;
   configured: boolean;
   metaAppId: string | null;
   webhookVerifyToken: string | null;
