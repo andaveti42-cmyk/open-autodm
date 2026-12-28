@@ -39,18 +39,28 @@ function stateSecret(): Uint8Array {
   return new TextEncoder().encode(`state:${getEnv().TOKEN_ENCRYPTION_KEY}`);
 }
 
-export async function signOAuthState(userId: string): Promise<string> {
-  return new SignJWT({ userId, nonce: randomToken(8) })
+export function instagramRedirectUri(origin: string): string {
+  const base = new URL(origin.trim());
+  if (base.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(base.hostname)) {
+    throw new Error('Instagram requires a secure callback origin');
+  }
+  return new URL('/api/instagram/callback', base.origin).href;
+}
+
+export async function signOAuthState(userId: string, redirectUri: string, appId: string): Promise<string> {
+  return new SignJWT({ userId, redirectUri, appId, nonce: randomToken(8) })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('10m')
     .sign(stateSecret());
 }
 
-export async function verifyOAuthState(token: string): Promise<{ userId: string }> {
+export async function verifyOAuthState(token: string): Promise<{ userId: string; redirectUri: string; appId: string }> {
   const { payload } = await jwtVerify(token, stateSecret());
   if (typeof payload['userId'] !== 'string') throw new Error('Invalid state payload');
-  return { userId: payload['userId'] };
+  const { redirectUri, appId } = payload;
+  if (typeof redirectUri !== 'string' || typeof appId !== 'string') throw new Error('Restart Instagram login');
+  return { userId: payload['userId'], redirectUri, appId };
 }
 
 // ── OAuth URL + token exchange ──────────────────────────────────────────────
@@ -60,6 +70,7 @@ export function buildOAuthUrl(appId: string, redirectUri: string, state: string)
     client_id: appId,
     redirect_uri: redirectUri,
     scope: REQUIRED_SCOPES,
+    force_reauth: 'true',
     response_type: 'code',
     state,
   });
@@ -82,11 +93,7 @@ export async function exchangeCodeForToken(
 
   const res = await fetch(IG_TOKEN_URL, { method: 'POST', body: form });
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(
-      `Instagram token exchange failed: ${res.status} ${body} | redirect_uri="${redirectUri}". ` +
-        'If Meta says "redirect_uri not identical", double-check your App Secret - a wrong secret produces this exact misleading error.'
-    );
+    throw new Error('Instagram token exchange failed (HTTP ' + res.status + ')');
   }
   return (await res.json()) as IgShortLivedTokenResponse;
 }
@@ -104,8 +111,7 @@ export async function exchangeForLongLivedToken(
   });
   const res = await fetch(`${IG_LONG_LIVED_URL}?${params.toString()}`);
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Instagram long-lived token exchange failed: ${res.status} ${body}`);
+    throw new Error('Instagram long-lived token exchange failed (HTTP ' + res.status + ')');
   }
   return (await res.json()) as IgLongLivedTokenResponse;
 }
@@ -114,8 +120,7 @@ export async function getInstagramProfile(accessToken: string): Promise<IgUserPr
   const fields = 'user_id,username,name,profile_picture_url';
   const res = await fetch(`${IG_GRAPH_BASE}/me?fields=${fields}&access_token=${accessToken}`);
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Instagram profile fetch failed: ${res.status} ${body}`);
+    throw new Error('Instagram profile fetch failed (HTTP ' + res.status + ')');
   }
   return (await res.json()) as IgUserProfile;
 }

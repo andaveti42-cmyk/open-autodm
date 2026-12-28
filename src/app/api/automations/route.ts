@@ -18,7 +18,7 @@ const CreateAutomationSchema = z.object({
   instagramAccountId: z.string().uuid('instagramAccountId must be a UUID'),
   name: z.string().min(1, 'name is required').max(200),
   type: z.enum(['comment_dm', 'dm_reply', 'story_reply']),
-  isActive: z.boolean().default(true),
+  isActive: z.boolean().default(false),
   postId: z.string().nullable().optional(),
   postThumbnailUrl: z.string().nullable().optional(),
   postCaption: z.string().nullable().optional(),
@@ -96,6 +96,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: `Validation failed - ${detail}`, details: parsed.error.issues }, { status: 400 });
   }
   const data = parsed.data;
+  if (data.isActive) return Response.json({ error: 'Delivery paused. Save as a draft.' }, { status: 409 });
 
   const db = createServiceClient();
 

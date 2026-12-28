@@ -93,8 +93,9 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                                             <TypeIcon className="w-4 h-4" />
                                         </div>
                                     ) : hasPost && thumbUrl ? (
-                                        <div className="w-10 h-10 rounded-lg overflow-hidden bg-muted">
-                                            <img src={thumbUrl} alt="Post" className="w-full h-full object-cover" />
+                                        <div className="relative flex items-center justify-center w-10 h-10 rounded-lg overflow-hidden bg-muted">
+                                            <Instagram className="w-4 h-4 text-muted-foreground" />
+                                            <img key={thumbUrl} src={thumbUrl} alt="" onError={event => { event.currentTarget.hidden = true; }} className="absolute inset-0 w-full h-full object-cover" />
                                         </div>
                                     ) : hasPost ? (
                                         <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
@@ -153,7 +154,7 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                                                 "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                                                 isActive ? "bg-secondary cursor-pointer" : "bg-muted cursor-not-allowed"
                                             )}
-                                            title={isActive ? "Pause automation" : "Open edit to activate"}
+                                            title={isActive ? "Pause automation" : "Delivery paused"}
                                         >
                                             <span className={cn(
                                                 "pointer-events-none inline-block h-4 w-4 translate-y-[2px] rounded-full bg-white shadow-sm transition-transform",
@@ -162,7 +163,7 @@ export function AutomationsList({ automations, isLoading, onToggle, onDelete, on
                                         </button>
                                         {!isActive && (
                                             <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-max px-2 py-1 text-[10px] font-medium bg-popover border border-border rounded-md shadow-sm opacity-0 group-hover/toggle:opacity-100 transition-opacity pointer-events-none z-10">
-                                                Open edit to activate
+                                                Delivery paused
                                             </div>
                                         )}
                                     </div>

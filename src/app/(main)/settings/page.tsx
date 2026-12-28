@@ -52,6 +52,12 @@ function SettingsContent() {
                 state_mismatch: "The connection expired. Try again.",
                 setup_required: "Save your Meta app credentials in the Setup Wizard first.",
                 server_error: "Something went wrong. Check the details and try again.",
+                callback_changed: "Instagram settings changed. Start a new connection from this page.",
+                code_exchange: "Instagram rejected the login code. Use Connect for a fresh login. If it repeats, check the Instagram App ID, Instagram App Secret and exact callback URL in Setup.",
+                token_extension: "Instagram rejected token extension. Check the Instagram app credentials in Setup.",
+                profile: "Instagram profile unavailable. Check the business account permissions.",
+                account_save: "Could not save the account. Check the database connection.",
+                webhook_subscription: "Account saved. Webhook subscription failed. Use Fix webhooks and Check status.",
                 invalid_callback: "Invalid callback. Try again.",
             };
             const debugDetail = searchParams.get("debug");
@@ -64,7 +70,7 @@ function SettingsContent() {
     }, [searchParams, queryClient]);
 
     useEffect(() => {
-        if (!banner) return;
+        if (!banner || banner.type === "error") return;
         const timer = setTimeout(() => setBanner(null), 8000);
         return () => clearTimeout(timer);
     }, [banner]);
@@ -112,7 +118,7 @@ function SettingsContent() {
         setResubscribingId(accountId);
         try {
             const result = await resubscribeMutation.mutateAsync(accountId);
-            setBanner({ type: "success", message: `Webhook subscription refreshed (${result.subscribedFields}). Comment on one of your posts to test.` });
+            setBanner({ type: "success", message: `Webhook subscription refreshed (${result.subscribedFields}). Delivery is still paused.` });
             void handleCheckSubscription(accountId);
         } catch (err) {
             const message = err instanceof ApiError ? err.message : "Couldn't refresh the webhook subscription";
@@ -149,7 +155,7 @@ function SettingsContent() {
         <div className="w-full max-w-3xl mx-auto space-y-5 pb-16">
             <div>
                 <h1 className="text-xl font-heading font-semibold tracking-tight text-foreground">Settings</h1>
-                <p className="text-[13px] text-muted-foreground mt-1">Connected accounts and this instance.</p>
+                <p className="text-[13px] text-muted-foreground mt-1">Delivery is paused. Connect and Check status are available without sending messages.</p>
             </div>
 
             {banner && (
@@ -325,12 +331,12 @@ function SettingsContent() {
                                         "px-3 py-2.5 rounded-lg text-[12px] font-mono",
                                         subStatus[account.id] === null
                                             ? "bg-destructive/10 text-destructive"
-                                            : subStatus[account.id]?.hasComments
+                                            : subStatus[account.id]?.hasComments && subStatus[account.id]?.hasMessages
                                             ? "bg-secondary/10 text-secondary"
                                             : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                                     )}>
                                         {subStatus[account.id] === null ? (
-                                            <span>Couldn&apos;t fetch subscription status from Meta.</span>
+                                            <span>Couldn&apos;t confirm the connection with Meta. If your session expired, use Connect again with the same account. Keep the existing account to preserve its rules.</span>
                                         ) : (
                                             <div className="space-y-1">
                                                 <div className="flex items-center gap-3">
@@ -340,9 +346,9 @@ function SettingsContent() {
                                                 <div className="text-muted-foreground text-[10px]">
                                                     {subStatus[account.id]?.subscribedFields.join(", ") || "none"}
                                                 </div>
-                                                {!subStatus[account.id]?.hasComments && (
+                                                {(!subStatus[account.id]?.hasComments || !subStatus[account.id]?.hasMessages) && (
                                                     <div className="text-[10px]">
-                                                        Comments aren&apos;t subscribed - use &ldquo;Fix webhooks&rdquo;, and check the Callback URL is verified in the Meta portal.
+                                                        Missing webhook fields. Use &ldquo;Fix webhooks&rdquo;, and check the Callback URL is verified in the Meta portal.
                                                     </div>
                                                 )}
                                             </div>

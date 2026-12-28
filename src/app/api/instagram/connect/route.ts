@@ -5,7 +5,7 @@
 
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { getMetaSettings } from '@/lib/settings';
-import { buildOAuthUrl, signOAuthState } from '@/lib/instagram/oauth';
+import { buildOAuthUrl, instagramRedirectUri, signOAuthState } from '@/lib/instagram/oauth';
 import { getAppUrl } from '@/lib/env';
 
 export const runtime = 'nodejs';
@@ -23,9 +23,12 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  const state = await signOAuthState(user.id);
-  const redirectUri = `${getAppUrl(request)}/api/instagram/callback`;
+  if (process.env.VERCEL_ENV === 'preview') {
+    return Response.json({ error: 'Connect Instagram from the production site.' }, { status: 409 });
+  }
+  const redirectUri = instagramRedirectUri(getAppUrl(request));
+  const state = await signOAuthState(user.id, redirectUri, settings.metaAppId);
   const url = buildOAuthUrl(settings.metaAppId, redirectUri, state);
 
-  return Response.json({ url });
+  return Response.json({ url }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

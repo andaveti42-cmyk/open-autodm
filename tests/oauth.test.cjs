@@ -1,0 +1,78 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const ts=require('typescript');
+const fs=require('node:fs');
+const origin='https://example.org';
+const callback=origin+'/api/instagram/callback';
+const mockSettings={metaAppId:'123',metaAppSecret:'fixture-only'};
+function setup({owner='me',subscription=true,denied=false}={}) {
+  const writes=[], calls=[], logs=[];
+  const db={
+    from(){return this},select(){return this},eq(){return this},
+    upsert(){return {}},maybeSingle(){return {data:{user_id:owner}}},
+    update(values){writes.push(values);return this},single(){return {}}
+  };
+  const mocks={
+    'jose':require('jose'),
+    '@/lib/env':{getEnv:()=>({TOKEN_ENCRYPTION_KEY:'9'.repeat(64)}),getAppUrl:()=>origin+'/'},
+    '@/lib/crypto':{randomToken:()=>require('node:crypto').randomUUID(),encrypt:()=>'<encrypted>'},
+    '@/lib/settings':{getMetaSettings:async()=>mockSettings},
+    '@/lib/auth':{getAuthenticatedUser:async()=>({id:'me'})},
+    '@/lib/supabase/service':{createServiceClient:()=>db},
+    '@/lib/logger':{createLogger:()=>({error:(...args)=>logs.push(args),info(){},warn(){}})},
+    '@/lib/debugLog':{debugLog:(...args)=>logs.push(args)},
+    '@/lib/instagram/api':{subscribeToWebhookFields:async()=>({ok:subscription})}
+  };
+  const fetch=async(url,options)=>{
+    calls.push({url,options});
+    if(denied)return new Response('private_identity',{status:400});
+    if(url.includes('/me?'))return Response.json({user_id:'12345678912345678',username:'fixture'});
+    return Response.json({access_token:'local_token',expires_in:9999});
+  };
+  function load(p){
+    const source=fs.readFileSync('src/'+p+'.ts','utf8');
+    const out={};
+    new Function('exports','require','fetch',ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}))(out,k=>{assert.ok(mocks[k],k);return mocks[k]},fetch);
+    return out;
+  }
+  const oauth=mocks['@/lib/instagram/oauth']=load('lib/instagram/oauth');
+  const connect=load('app/api/instagram/connect/route'),finish=load('app/api/instagram/callback/route');
+  const start=async()=>new URL((await (await connect.GET(new Request(origin+'/api/instagram/connect'))).json()).url);
+  const complete=async state=>new URL((await finish.GET(new Request(callback+'?code=fresh&state='+state))).headers.get('location'));
+  return {start,complete,oauth,calls,writes,logs};
+}
+test('login and exchange use exactly the same callback and preserve existing holds',async()=>{
+  const a=setup(),url=await a.start(),p=url.searchParams;
+  assert.equal(p.get('redirect_uri'),callback);
+  assert.equal(p.get('force_reauth'),'true');
+  assert.equal((await a.complete(p.get('state'))).search,'?instagram_connected=true');
+  assert.equal(a.calls[0].options.body.get('redirect_uri'),p.get('redirect_uri'));
+  assert.equal(a.calls[0].options.body.get('client_id'),p.get('client_id'));
+  assert.equal(a.writes.length,1);
+  assert.ok(!('paused_until' in a.writes[0]));
+});
+test('app or callback mismatch stops before Meta',async()=>{
+  const a=setup();
+  for(const [uri,id] of [[callback,'321'],[callback+'/','123']]){
+    const state=await a.oauth.signOAuthState('me',uri,id);
+    assert.equal((await a.complete(state)).search,'?instagram_error=callback_changed');
+  }
+  assert.equal((await a.complete('bad')).search,'?instagram_error=state_mismatch');
+  assert.equal(a.calls.length,0);
+});
+test('code rejection never leaks raw response or retries',async()=>{
+  const a=setup({denied:true});
+  assert.equal((await a.complete((await a.start()).searchParams.get('state'))).search,'?instagram_error=code_exchange');
+  assert.equal(a.calls.length,1);
+  assert.doesNotMatch(JSON.stringify(a.logs),/private_identity|fixture-only/);
+});
+test('webhook failure is distinct from an account saved successfully',async()=>{
+  const a=setup({subscription:false});
+  assert.equal((await a.complete((await a.start()).searchParams.get('state'))).search,'?instagram_error=webhook_subscription');
+  assert.equal(a.writes.length,1);
+});
+test('reconnection cannot reassign an account to another owner',async()=>{
+  const a=setup({owner:'other'});
+  assert.equal((await a.complete((await a.start()).searchParams.get('state'))).search,'?instagram_error=account_already_connected');
+  assert.equal(a.writes.length,0);
+});

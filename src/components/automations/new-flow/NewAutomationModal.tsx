@@ -220,7 +220,7 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                 askToFollowConfirmButton, dmResponses, keywords, postThumbnailUrl, postCaption } = buildPayload(null);
             updateMutation.mutate({
                 id: editAutomation.id,
-                is_active: activate ? true : editAutomation.is_active,
+                is_active: false,
                 name,
                 keywords,
                 comment_reply_options: commentReplyOptions,
@@ -322,12 +322,12 @@ export function NewAutomationModal({ isOpen, onClose, editAutomation, accountId 
                                             {isSaving ? "Saving…" : "Save"}
                                         </button>
                                         <button
-                                            disabled={isPending || (!isEditMode && !firstAccountId)}
+                                            disabled title="Delivery is paused"
                                             onClick={() => handleSave(true)}
                                             className="inline-flex items-center gap-1.5 h-8 px-3 text-[13px] font-semibold bg-foreground text-background hover:opacity-90 disabled:opacity-50 rounded-lg transition-opacity"
                                         >
                                             {isActivating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                                            {isActivating ? "Activating…" : "Activate"}
+                                            {isActivating ? "Activating…" : "Delivery paused"}
                                         </button>
                                     </>
                                 )}

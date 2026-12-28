@@ -70,6 +70,10 @@ export default function AutomationsPage() {
                 </button>
             </div>
 
+            <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
+                <strong>Delivery paused.</strong> You can save drafts and check Instagram connections.
+                New events will not be queued or sent. The log shows past activity.
+            </div>
             {/* Content */}
             <div className="min-h-[420px]">
                 {activeTab === "automations" ? (

@@ -11,6 +11,7 @@ import { getMetaSettings } from '@/lib/settings';
 import { createServiceClient } from '@/lib/supabase/service';
 import {
   verifyOAuthState,
+  instagramRedirectUri,
   exchangeCodeForToken,
   exchangeForLongLivedToken,
   getInstagramProfile,
@@ -45,9 +46,12 @@ export async function GET(request: Request): Promise<Response> {
     return settingsRedirect('instagram_error=invalid_callback');
   }
 
-  let userId: string;
+  let userId: string, redirectUri: string, appId: string;
   try {
-    ({ userId } = await verifyOAuthState(stateToken));
+    ({ userId, redirectUri, appId } = await verifyOAuthState(stateToken));
+    if (redirectUri !== instagramRedirectUri(appUrl) || url.pathname !== '/api/instagram/callback') {
+      return settingsRedirect('instagram_error=callback_changed');
+    }
   } catch {
     logger.warn({}, 'OAuth state JWT verification failed');
     return settingsRedirect('instagram_error=state_mismatch');
@@ -58,14 +62,17 @@ export async function GET(request: Request): Promise<Response> {
     return settingsRedirect('instagram_error=setup_required');
   }
 
+  if (appId !== settings.metaAppId) return settingsRedirect('instagram_error=callback_changed');
+  let stage = 'code_exchange';
   try {
-    const redirectUri = `${appUrl}/api/instagram/callback`;
-
     debugLog('oauth', 'info', 'oauth_exchange', 'processing', 'Exchanging authorization code for tokens', { userId });
     const shortLived = await exchangeCodeForToken(code, settings.metaAppId, settings.metaAppSecret, redirectUri);
+    stage = 'token_extension';
     const longLived = await exchangeForLongLivedToken(shortLived.access_token, settings.metaAppId, settings.metaAppSecret);
+    stage = 'profile';
     const profile = await getInstagramProfile(longLived.access_token);
 
+    stage = 'account_save';
     const env = getEnv();
     const db = createServiceClient();
     const encryptedToken = encrypt(longLived.access_token, env.TOKEN_ENCRYPTION_KEY);
@@ -75,22 +82,29 @@ export async function GET(request: Request): Promise<Response> {
     // BEFORE the migrations were applied have no profiles row (the auto-create
     // trigger didn't exist yet) - backfill it here so the account insert can
     // never hit a foreign-key violation.
-    await db.from('profiles').upsert({ id: userId }, { onConflict: 'id', ignoreDuplicates: true });
+    const { error: profileError } = await db.from('profiles').upsert({ id: userId }, { onConflict: 'id', ignoreDuplicates: true });
 
-    const { error } = await db.from('instagram_accounts').upsert(
-      {
-        user_id: userId,
-        instagram_user_id: profile.user_id,
-        username: profile.username,
-        name: profile.name ?? null,
-        profile_picture_url: profile.profile_picture_url ?? null,
-        access_token_encrypted: encryptedToken,
-        token_expires_at: expiresAt.toISOString(),
-        is_active: true,
-        // A reconnect must not clear a previous account restriction.
-      },
-      { onConflict: 'instagram_user_id', ignoreDuplicates: false }
-    );
+    if (profileError) throw profileError;
+    const accounts = db.from('instagram_accounts');
+    const { data: existing, error: lookupError } = await accounts.select('user_id')
+      .eq('instagram_user_id', profile.user_id).maybeSingle();
+    if (lookupError) throw lookupError;
+    if (existing && existing.user_id !== userId) return settingsRedirect('instagram_error=account_already_connected');
+    const values = {
+      user_id: userId,
+      instagram_user_id: profile.user_id,
+      username: profile.username,
+      name: profile.name ?? null,
+      profile_picture_url: profile.profile_picture_url ?? null,
+      access_token_encrypted: encryptedToken,
+      token_expires_at: expiresAt.toISOString(),
+      is_active: true,
+      // A reconnect must not clear a previous account restriction.
+    };
+    const { error } = existing
+      ? await db.from('instagram_accounts').update(values).eq('user_id', userId)
+          .eq('instagram_user_id', profile.user_id).select('id').single()
+      : await db.from('instagram_accounts').insert(values);
 
     if (error) {
       if (error.code === '23505') {
@@ -100,35 +114,18 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     // Per-account webhook subscription - without this NO events are delivered.
-    await subscribeToWebhookFields(profile.user_id, longLived.access_token);
+    stage = 'webhook_subscription';
+    const subscription = await subscribeToWebhookFields(profile.user_id, longLived.access_token);
+    if (!subscription.ok) throw new Error('Subscription rejected');
 
     debugLog('oauth', 'info', 'oauth_complete', 'ok', `Instagram @${profile.username} connected`, { userId });
     logger.info({ userId, username: profile.username }, 'Instagram account connected');
     return settingsRedirect('instagram_connected=true');
   } catch (err) {
-    const message = describeError(err);
-    logger.error({ err, userId }, 'Instagram OAuth callback failed');
-    debugLog('oauth', 'error', 'oauth_failed', 'error', `OAuth exchange failed: ${message.slice(0, 300)}`, { userId });
-    return settingsRedirect(`instagram_error=server_error&debug=${encodeURIComponent(message.slice(0, 200))}`);
+    const status = err instanceof Error ? /HTTP (\d{3})/.exec(err.message)?.[1] : undefined;
+    logger.error({ stage, status }, 'Instagram connection failed');
+    debugLog('oauth', 'error', 'oauth_failed', 'error',
+      'Instagram connection failed at ' + stage + (status ? ' (HTTP ' + status + ')' : ''), { userId });
+    return settingsRedirect('instagram_error=' + stage);
   }
-}
-
-/**
- * Human-readable message from anything thrown - including Supabase/Postgrest
- * error objects, which are not Error instances and stringify to
- * "[object Object]" otherwise.
- */
-function describeError(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (err && typeof err === 'object') {
-    const e = err as { message?: string; details?: string; hint?: string; code?: string };
-    const parts = [e.message, e.details, e.code ? `(code ${e.code})` : null].filter(Boolean);
-    if (parts.length) return parts.join(' - ');
-    try {
-      return JSON.stringify(err).slice(0, 300);
-    } catch {
-      /* fall through */
-    }
-  }
-  return String(err);
 }

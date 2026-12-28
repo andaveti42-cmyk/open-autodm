@@ -172,7 +172,7 @@ function DebugPanelInner(): React.ReactElement {
             <Circle
               className={cn("w-2 h-2 fill-current", isLive && "animate-pulse")}
             />
-            {isLive ? "LIVE" : "PAUSED"}
+            {isLive ? "AUTO-REFRESH" : "REFRESH OFF"}
           </button>
 
           {!isCollapsed && (

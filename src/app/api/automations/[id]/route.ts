@@ -52,6 +52,7 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
     return Response.json({ error: `Validation failed - ${detail}`, details: parsed.error.issues }, { status: 400 });
   }
 
+  if (parsed.data.is_active) return Response.json({ error: 'Delivery paused. Save as a draft.' }, { status: 409 });
   const db = createServiceClient();
 
   const { data: existing, error: fetchError } = await db
