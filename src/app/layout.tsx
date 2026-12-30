@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Bricolage_Grotesque } from "next/font/google";
 import { AppProviders } from "@/components/providers/Providers";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 
 const inter = Inter({
@@ -32,6 +33,7 @@ export default function RootLayout({
         <AppProviders>
           {children}
         </AppProviders>
+        <SpeedInsights />
       </body>
     </html>
   );
