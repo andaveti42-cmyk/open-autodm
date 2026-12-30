@@ -19,6 +19,7 @@
     "@supabase/ssr": "^0.9.0",
     "@supabase/supabase-js": "^2.58.0",
     "@tanstack/react-query": "^5.90.0",
+    "@vercel/speed-insights": "^2.1.1",
     "@xyflow/react": "12.12.1",
     "clsx": "^2.1.1",
     "framer-motion": "^12.23.0",
