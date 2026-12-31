@@ -57,7 +57,13 @@ begin
   assert finish_delivery((select id from delivery_attempts where action_key='policy'),false,'Permission denied');
   assert (select delivery_since is null and delivery_hold='Permission denied' from instagram_accounts where id=a);
   assert not recover_queue_job(a,a,j);
+  assert not has_function_privilege('authenticated','sample_autodm_health()','execute');
+  assert not has_table_privilege('anon','autodm_health','select');
+  perform sample_autodm_health();
+  update autodm_health set sampled_at=now()-interval '49 hours';
+  perform sample_autodm_health();
+  perform sample_autodm_health();
+  assert (select count(*)=1 and max(blocked)>0 and max(review)>0 from autodm_health);
 end;
 $$;
 rollback;
-

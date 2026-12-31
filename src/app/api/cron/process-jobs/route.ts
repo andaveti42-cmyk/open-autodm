@@ -98,15 +98,19 @@ async function handle(request: Request): Promise<Response> {
   const { error: heartbeatError } = await createServiceClient().from('queue_heartbeat')
     .upsert({ id: 1, checked_at: new Date().toISOString() });
   if (heartbeatError) logger.warn({ err: heartbeatError }, 'Queue heartbeat failed');
-  const tokensRefreshed = await refreshExpiringTokens();
+  let tokensRefreshed = 0;
+  // Leave queue processing on every tick. Run maintenance once an hour.
+  if (new Date().getUTCMinutes() === 0) {
+    tokensRefreshed = await refreshExpiringTokens();
 
-  const db = createServiceClient();
-  const historyCleanup = await db.from('inbox_messages').delete()
-    .lt('occurred_at', new Date(Date.now() - 30 * 86400000).toISOString());
-  if (historyCleanup.error) logger.warn({}, 'Inbox history cleanup unavailable');
-  await db.from('oauth_used_states').delete().lt('used_at', new Date(Date.now() - 86400000).toISOString());
-  const { error: cleanupError } = await db.rpc('cleanup_old_rows');
-  if (cleanupError) logger.warn({ err: cleanupError }, 'cleanup_old_rows failed');
+    const db = createServiceClient();
+    const historyCleanup = await db.from('inbox_messages').delete()
+      .lt('occurred_at', new Date(Date.now() - 30 * 86400000).toISOString());
+    if (historyCleanup.error) logger.warn({}, 'Inbox history cleanup unavailable');
+    await db.from('oauth_used_states').delete().lt('used_at', new Date(Date.now() - 86400000).toISOString());
+    const { error: cleanupError } = await db.rpc('cleanup_old_rows');
+    if (cleanupError) logger.warn({ err: cleanupError }, 'cleanup_old_rows failed');
+  }
 
   return Response.json({
     ok: true,

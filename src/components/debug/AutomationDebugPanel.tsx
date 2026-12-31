@@ -109,18 +109,18 @@ function DebugPanelInner(): React.ReactElement {
     }
   }, [events, isCollapsed]);
 
-  // Poll every 2.5s when live
+  // Poll only while the panel is visible.
   useEffect(() => {
-    if (isLive) {
-      void fetchEvents();
-      intervalRef.current = setInterval(() => { void fetchEvents(); }, 2500);
+    if (isLive && !isCollapsed) {
+      if (!document.hidden) void fetchEvents();
+      intervalRef.current = setInterval(() => { if (!document.hidden) void fetchEvents(); }, 60000);
     } else {
       if (intervalRef.current) clearInterval(intervalRef.current);
     }
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [isLive, fetchEvents]);
+  }, [isLive, isCollapsed, fetchEvents]);
 
   const handleClear = async (): Promise<void> => {
     setIsClearing(true);
@@ -186,7 +186,7 @@ function DebugPanelInner(): React.ReactElement {
         {!isCollapsed && (
           <div className="flex items-center gap-1">
             <button
-              onClick={() => { void fetchEvents(); }}
+              onClick={() => { if (!document.hidden) void fetchEvents(); }}
               className="p-1.5 text-zinc-500 hover:text-zinc-200 hover:bg-zinc-700/40 rounded-lg transition-colors"
               title="Refresh now"
             >
