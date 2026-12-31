@@ -44,8 +44,20 @@ begin
   insert into delivery_attempts(account_id,job_id,action_key) values(a,j,'review-test');
   assert not recover_queue_job(a,a,j);
   assert queue_review(a,a)#>>'{items,0,urgent}'='true';
-  update delivery_attempts set outcome='review' where job_id=j;
+  assert finish_delivery((select id from delivery_attempts where job_id=j),false,'Unknown delivery outcome · HTTP 500 / code -1');
+  assert (select delivery_since is not null and delivery_hold is null from instagram_accounts where id=a);
+  assert not finish_delivery((select id from delivery_attempts where job_id=j),true,null);
+  update instagram_accounts set delivery_after=null where id=a;
+  insert into job_queue(job_type,payload,dedupe_key) select 'auto_dm',p,'load-'||x from generate_series(1,25) x;
+  assert (select delivery_hold is null and delivery_after>now() from instagram_accounts where id=a);
+  insert into delivery_attempts(account_id,job_id,action_key,started_at) values(a,stale,'lost',now()-interval '11 minutes');
+  perform expire_queue_windows();
+  assert (select outcome='review' from delivery_attempts where job_id=stale);
+  insert into delivery_attempts(account_id,job_id,action_key) values(a,j,'policy');
+  assert finish_delivery((select id from delivery_attempts where action_key='policy'),false,'Permission denied');
+  assert (select delivery_since is null and delivery_hold='Permission denied' from instagram_accounts where id=a);
   assert not recover_queue_job(a,a,j);
 end;
 $$;
 rollback;
+

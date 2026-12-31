@@ -1,6 +1,6 @@
 "use client";
 
-import { QueueStatus } from "@/components/dashboard/QueueStatus";
+import { DeliveryBanner, QueueStatus } from "@/components/dashboard/QueueStatus";
 import { useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
@@ -73,6 +73,7 @@ export default function AutomationsPage() {
             </div>
 
             {activeTab === "automations" && <>
+            {accountId && <DeliveryBanner accountId={accountId} />}
             <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
                 <strong>One DM per person per post or reel.</strong> Choose Comment to DM → Any comment. Configure Auto DM or choose Direct link to send a URL immediately. Emojis count too.
             </div>
@@ -106,3 +107,4 @@ export default function AutomationsPage() {
         </div>
     );
 }
+

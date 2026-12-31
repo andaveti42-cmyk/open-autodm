@@ -144,3 +144,21 @@ export function QueueStatus({ accountId }: { accountId: string }) {
     </section>
   );
 }
+
+export function DeliveryBanner({accountId}:{accountId:string}) {
+  const {data,isError}=useQuery({
+    queryKey:['queue-summary',accountId],
+    queryFn:()=>apiClient<Summary>('/queue-summary?accountId='+encodeURIComponent(accountId)),
+    refetchInterval:30000, retry:1, gcTime:0,
+  });
+  const now=Date.now();
+  const until=Math.max(Date.parse(data?.pausedUntil||'')||0,Date.parse(data?.nextAllowed||'')||0);
+  const issue=isError?'Delivery status unavailable':!data?'Checking delivery…':
+    data.hold?'Delivery blocked · '+data.hold:
+    !data.lastCheck||now-Date.parse(data.lastCheck)>180000?'Queue heartbeat overdue':
+    until>now?'Next send no earlier than '+local(new Date(until).toISOString()):null;
+  return <div role="status" className={'rounded-xl border px-4 py-3 text-sm '+(issue?'border-amber-500/50':'border-emerald-500/50')}>
+    {issue||'Delivery enabled'}{data && !isError && <> · {data.ready} ready · {data.delayed} delayed · {data.activity?.accepted??'—'} accepted in 24h</>}
+    {data?.activity?.items.some(i=>i.outcome==='review') && ' · Review uncertain sends in Queue'}
+  </div>;
+}
