@@ -400,7 +400,7 @@ for (const owner of ['owner', 'other']) {
   });
 }
 
-function transport({ comment=false, reservation = { data: { ticket: 'ticket' } }, status = 200, response = {message_id:'id'}, offline, ack = true, allow='account' } = {}) {
+function transport({ invalidJson=false, comment=false, reservation = { data: { ticket: 'ticket' } }, status = 200, response = {message_id:'id'}, offline, ack = true, allow='account' } = {}) {
   const calls = [], requests = [];
   const load = sourceLoader({
     '@/lib/supabase/service': { createServiceClient: () => ({
@@ -413,7 +413,7 @@ function transport({ comment=false, reservation = { data: { ticket: 'ticket' } }
   }, { process:{env:{OUTBOUND_ACCOUNT_IDS:allow}}, fetch: async (url, options) => {
     requests.push({url,options});
     if (offline) throw Error('timed out');
-    return {ok:status===200,status,json:async()=>response};
+    return {ok:status===200,status,json:async()=>{if(invalidJson) throw Error('private');return response}};
   } });
   const guard=load('@/lib/instagram/delivery');
   const send=()=>load('@/lib/instagram/api').sendInstagramDm('creator',{id:'user'},'test','test-token');
@@ -1175,4 +1175,66 @@ test('monitor receives heartbeat and maintenance failures after all tasks settle
   const r=await api.GET(new Request('http://localhost/',{headers:{authorization:'Bearer fixture'}}));
   assert.equal((await r.json()).ok,false);
   assert.deepEqual(recorded,[true,'heartbeat','database cleanup']);
+});
+
+test('non-JSON gateway failure preserves HTTP status without resending or retaining the body',async()=>{
+  const f=transport({status:502,invalidJson:true});
+  await assert.rejects(f.run(),/Unknown delivery outcome · HTTP 502/);
+  assert.equal(f.requests.length,1);
+  assert.equal(f.calls[1].args.p_reason,'Unknown delivery outcome · HTTP 502');
+});
+
+test('chunk recovery reloads once and respects offline, edited forms, auth and storage failures',()=>{
+  const {chunkRecovery}=sourceLoader()('@/lib/chunkRecovery');
+  let reloads=0, last;
+  const storage={getItem:()=>last,setItem:(k,v)=>{last=v}};
+  function page(pathname='/dashboard',online=true,sessionStorage=storage){
+    const listeners={};
+    vm.runInNewContext(chunkRecovery,{
+      window:{addEventListener:(name,fn)=>listeners[name]=fn},
+      navigator:{onLine:online},sessionStorage,
+      location:{origin:'https://example.test',pathname,reload:()=>reloads++}
+    });
+    return listeners;
+  }
+  const error={error:{name:'ChunkLoadError'}};
+  const edited=page();edited.input();edited.error(error);
+  page('/auth/callback').error(error);
+  page('/settings',false).error(error);
+  page('/dashboard',true,{}).error(error);
+  page().error({target:{tagName:'SCRIPT',src:'https://other.test/_next/static/chunks/file.js'}});
+  assert.equal(reloads,0);
+  const current=page();
+  current.error({target:{tagName:'SCRIPT',src:'https://example.test/_next/static/chunks/page.js'}});
+  current.error(error);
+  page().unhandledrejection({reason:error.error});
+  assert.equal(reloads,1);
+});
+
+test('webhook persists a failed background result even after returning 200',async()=>{
+  let callback,incident;
+  const api=sourceLoader({
+    'next/server':{after(fn){callback=fn}},
+    '@/lib/settings':{getMetaSettings:async()=>({metaAppSecret:'fixture'})},
+    '@/lib/crypto':{safeCompare:()=>true,hmacSha256Hex:()=> 'test'},
+    '@/lib/automation/inbox':{persistWebhook:async()=> 'receipt',drainInbox:async()=>({failed:1})},
+    '@/lib/automation/engine':{processDueJobs:async()=>({failed:1,interrupted:1})},
+    '@/lib/ops':{recordFaults:async faults=>{incident=[...faults]}},
+    '@/lib/logger':{createLogger:()=>({error(){}})},'@/lib/debugLog':{debugLog(){}},
+  },{Response,Buffer})('@/app/api/webhook/route');
+  const r=await api.POST(new Request('http://localhost/',{method:'POST',headers:{'x-hub-signature-256':'test'},body:'{"object":"instagram","entry":[]}'}));
+  assert.equal(r.status,200);await callback();
+  assert.deepEqual(incident,['webhook routing','queue transition','delivery job failed']);
+});
+
+test('a lost receipt lease cannot count as successfully acknowledged',async()=>{
+  const db={rpc:async()=>({data:[{id:'receipt',attempts:1,body:{}}]}),
+    from:()=>({delete(options){assert.equal(options.count,'exact');return this},eq(field){return field==='attempts'?{count:0}:this}})};
+  const inbox=sourceLoader({
+    '@/lib/supabase/service':{createServiceClient:()=>db},
+    '@/lib/automation/processWebhook':{processWebhookPayload:async()=>0},
+    '@/lib/logger':{createLogger:()=>({error(){}})}
+  })('@/lib/automation/inbox');
+  const stats=await inbox.drainInbox('receipt');
+  assert.equal(stats.processed,0);assert.equal(stats.failed,1);
 });

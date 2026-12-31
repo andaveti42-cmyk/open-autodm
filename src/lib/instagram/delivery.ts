@@ -67,6 +67,8 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
       method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     });
+    // Proxies may return HTML or an empty body. Keep the status, never the body.
+    reason = 'Unknown delivery outcome · HTTP ' + response.status;
     const result = await response.json();
     if (response.ok && !result?.error && typeof result?.message_id === 'string' && result.message_id.trim()) {
       messageId = result.message_id;

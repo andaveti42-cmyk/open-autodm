@@ -26,9 +26,9 @@ export async function drainInbox(id?: string): Promise<{claimed:number; processe
     claimed++;
     try {
       await processWebhookPayload(receipt.body);
-      const { error: ackError } = await db.from('webhook_inbox').delete()
+      const { error: ackError, count } = await db.from('webhook_inbox').delete({count:'exact'})
         .eq('id', receipt.id).eq('attempts', receipt.attempts);
-      if (ackError) throw new Error('Inbox acknowledgement failed');
+      if (ackError || count === 0) throw new Error('Inbox acknowledgement failed');
       processed++;
     } catch {
       logger.error({ receiptId: receipt.id, attempt: receipt.attempts }, 'Webhook routing failed');

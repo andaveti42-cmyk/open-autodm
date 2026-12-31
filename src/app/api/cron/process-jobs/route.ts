@@ -109,6 +109,7 @@ async function handle(request: Request): Promise<Response> {
   const drain = jobs.status === 'fulfilled' ? jobs.value : null;
   if (!inbox || inbox.failed) faults.push('webhook inbox');
   if (!drain || drain.interrupted) faults.push('job queue');
+  if (drain?.failed) faults.push('delivery job failed');
   const periodic = new Date().getUTCMinutes() % 5 === 0;
   if (inbox && drain) {
     try {

@@ -9,6 +9,7 @@
  *  2. Persist signed events before acknowledgement. Route them in after().
  */
 
+import { recordFaults } from '@/lib/ops';
 import { after } from 'next/server';
 import { getMetaSettings } from '@/lib/settings';
 import { hmacSha256Hex, safeCompare } from '@/lib/crypto';
@@ -107,14 +108,20 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ status: 'unavailable' }, { status: 503 });
   }
   after(async () => {
+    const faults:string[] = [];
     try {
-      try { await drainInbox(receipt); }
-      catch { logger.error({}, 'Inbox claim failed. Cron will recover the receipt.'); }
-      await processDueJobs(5);
-    } catch (err) {
-      logger.error({ err }, 'Webhook background processing failed (200 already sent)');
-      debugLog('webhook', 'error', 'payload_processing', 'error',
-        `Unhandled error during background processing: ${err instanceof Error ? err.message : String(err)}`, {});
+      const inbox = await drainInbox(receipt);
+      if (inbox.failed) faults.push('webhook routing');
+    } catch { faults.push('webhook claim'); }
+    try {
+      const jobs = await processDueJobs(5);
+      if (jobs.interrupted) faults.push('queue transition');
+      if (jobs.failed) faults.push('delivery job failed');
+    } catch { faults.push('queue claim'); }
+    if (faults.length) {
+      logger.error({faults}, 'Webhook background processing incomplete');
+      try { await recordFaults(faults); }
+      catch { logger.error({}, 'Could not persist webhook incident'); }
     }
   });
 

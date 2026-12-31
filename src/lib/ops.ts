@@ -46,14 +46,16 @@ export async function reserve(kind:string, ms:number) {
   return error ? null : slot;
 }
 
-export async function monitor(interrupted:boolean, faults:string[] = []) {
-  if(interrupted) {
+export async function recordFaults(faults:string[]) {
     const slot=new Date(Math.floor(Date.now()/60000)*60000).toISOString();
     const {error}=await createServiceClient().from('ops_events').upsert({
       kind:'worker',slot,state:faults.join(', ') || 'worker'
     },{onConflict:'kind,slot'});
     if(error) throw Error('Could not record worker failure');
-  }
+}
+
+export async function monitor(interrupted:boolean, faults:string[] = []) {
+  if(interrupted) await recordFaults(faults);
   const enabled=channels();
   if(!enabled.ai && !enabled.telegram) return;
   const s=await snapshot();

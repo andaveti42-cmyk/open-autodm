@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Bricolage_Grotesque } from "next/font/google";
 import { AppProviders } from "@/components/providers/Providers";
+import { chunkRecovery } from "@/lib/chunkRecovery";
 import "./globals.css";
 
 const inter = Inter({
@@ -26,6 +27,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: chunkRecovery }} />
+      </head>
       <body
         className={`${inter.variable} ${bricolage.variable} font-sans antialiased bg-background text-foreground transition-colors duration-300`}
       >
