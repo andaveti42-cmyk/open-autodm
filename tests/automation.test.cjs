@@ -1166,15 +1166,15 @@ test('monitor receives heartbeat and maintenance failures after all tasks settle
   };
   const api=sourceLoader({
     '@/lib/ops':{reserve:async()=>new Date().toISOString(),monitor:async(b,faults)=>{recorded=[b,...faults]}},
-    '@/lib/automation/inbox':{drainInbox:async()=>({failed:0})},
-    '@/lib/automation/engine':{processDueJobs:async()=>({})},
+    '@/lib/automation/inbox':{drainInbox:async()=>{await Promise.resolve(); db.routed=true; return {failed:0}}},
+    '@/lib/automation/engine':{processDueJobs:async()=>{assert.equal(db.routed,true); return {}}},
     '@/lib/supabase/service':{createServiceClient:()=>db},'@/lib/instagram/oauth':{},
     '@/lib/env':{getEnv:()=>({CRON_SECRET:'fixture'})},'@/lib/crypto':{safeCompare:()=>true},
     '@/lib/logger':{createLogger:()=>({warn(){}})},'@/lib/debugLog':{}
   },{Response,Buffer,Date:class extends Date{getUTCMinutes(){return 5}}})('@/app/api/cron/process-jobs/route');
   const r=await api.GET(new Request('http://localhost/',{headers:{authorization:'Bearer fixture'}}));
   assert.equal((await r.json()).ok,false);
-  assert.deepEqual(recorded,[true,'heartbeat','database cleanup']);
+  assert.equal(recorded[0],true); assert.deepEqual(recorded.slice(1).sort(),['database cleanup','heartbeat']);
 });
 
 test('non-JSON gateway failure preserves HTTP status without resending or retaining the body',async()=>{

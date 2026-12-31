@@ -150,7 +150,9 @@ async function handle(request: Request): Promise<Response> {
   }) : Promise.resolve(0);
   const audit = periodic ? scanComments().then(() => true, () => false) : true;
   const reply = runPublicReply().then(() => true, () => false);
-  const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25, start + 23000, 3)]);
+  // Cron can claim a receipt before the webhook callback. Route it before claiming jobs.
+  const [receipts] = await Promise.allSettled([drainInbox()]);
+  const [jobs] = await Promise.allSettled([processDueJobs(25, start + 23000, 3)]);
   const inbox = receipts.status === 'fulfilled' ? receipts.value : null;
   const drain = jobs.status === 'fulfilled' ? jobs.value : null;
   if (!inbox || inbox.failed) faults.push('webhook inbox');

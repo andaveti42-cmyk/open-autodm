@@ -13,7 +13,9 @@ async function tick() {
   if(error) throw new Error('Heartbeat unavailable');
   if(data && Date.parse(data.checked_at)>Date.now()-180000) return;
   const start=Date.now();
-  const work=await Promise.allSettled([drainInbox(),processDueJobs(25,start+23000,3),runPublicReply(),scanComments()]);
+  const routing=drainInbox();
+  const claim=()=>processDueJobs(25,start+23000,3);
+  const work=await Promise.allSettled([routing,routing.then(claim,claim),runPublicReply(),scanComments()]);
   const [inbox,jobs]=work;
   if(work.some(r=>r.status==='rejected') || (inbox.status==='fulfilled' && inbox.value.failed) ||
     (jobs.status==='fulfilled' && (jobs.value.failed || jobs.value.interrupted))) throw new Error('Worker issue');
