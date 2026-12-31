@@ -80,7 +80,7 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
       messageId = result.message_id;
     } else {
       const code = Number.isInteger(result?.error?.code) ? result.error.code : 'unknown';
-      if (response.status === 429 && !result?.message_id && !result?.id &&
+      if ((response.status === 429 || response.status === 400) && !result?.message_id && !result?.id && !result?.success && !job.payload.remainingResponses &&
           job.job_type === 'auto_dm' && job.payload.triggerType === 'comment' &&
           (META_RATE_LIMIT_CODES as readonly number[]).includes(code)) {
         const header = response.headers?.get('retry-after');
@@ -151,12 +151,21 @@ export async function replyAfterDm(commentId: string, token: string, options: st
   await postPublicReply(commentId,token,text);
 }
 
-export async function postPublicReply(commentId:string,token:string,text:string) {
+export async function postPublicReply(commentId:string,token:string,text:string,attempt = 0) {
   if (!/^\d+$/.test(commentId) || !validPublicReply(text)) throw new Error('Invalid public reply');
   const response = await fetch('https://graph.instagram.com/v23.0/' + commentId + '/replies', {
     method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
     headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},
     body:JSON.stringify({message:text}),
   });
-  if (!response.ok || !(await response.json())?.id) throw new Error('Public reply unavailable');
+  const body = await response.json();
+  if (response.ok && body?.id && !body.error) return;
+  if ([400,429].includes(response.status) && !body?.id && !body?.message_id && !body?.success &&
+      (META_RATE_LIMIT_CODES as readonly number[]).includes(body?.error?.code)) {
+    const header = response.headers?.get('retry-after');
+    const wait = Number(header) || (header ? (Date.parse(header)-Date.now())/1000 : 0);
+    const seconds = Math.max(120 * 2 ** Math.min(attempt,5),Number.isFinite(wait) ? wait : 0);
+    throw new DeliveryWait(Math.ceil(seconds+Math.random()*15)*1000,true);
+  }
+  throw new Error('Public reply unavailable');
 }

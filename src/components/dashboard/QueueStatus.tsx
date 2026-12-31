@@ -9,9 +9,10 @@ type ReviewItem = {
 };
 type Activity = {
   accepted:number;
-  audit?:{at:string; checked:number|null; missing:number|null; post:string|null}|null;
+  estimates?:Record<string,{rank:number;eta:number}>;
+  audit?:{recovered:number;at:string; checked:number|null; missing:number|null; post:string|null}|null;
   items:{id:string; kind:string; name:string|null; status:string; at:string; due:string; deadline:string|null;
-    queued?:string; history?:{started:string; finished:string|null; outcome:string; reply:string|null}[]|null;
+    queued?:string; history?:{started:string; finished:string|null; outcome:string; retry?:string|null; reply:string|null}[]|null;
     attempts:number; budget:number; outcome:string|null; reason:string|null}[];
 };
 type Summary = {
@@ -103,12 +104,13 @@ export function QueueStatus({ accountId }: { accountId: string }) {
             {data.activity.audit && <p className="text-xs">
               Comment sample · {local(data.activity.audit.at)} · {data.activity.audit.checked===null
                 ? 'No sample available yet'
-                : 'Post '+data.activity.audit.post+' · '+data.activity.audit.missing+' of '+data.activity.audit.checked+' commenters without a queue receipt. No automatic resend.'}
+                : 'Post '+data.activity.audit.post+' · '+data.activity.audit.missing+' of '+data.activity.audit.checked+' commenters without a queue receipt at scan time · '+(data.activity.audit.recovered ?? 0)+' recovered to queue.'}
             </p>}
             {!data.activity.items.length && <p className="text-sm">No jobs yet.</p>}
             <div className="max-h-96 overflow-y-auto divide-y">
             {data.activity.items.map(j=>{
               const why=explanation(j,data.hold);
+              const estimate=data.activity?.estimates?.[j.id];
               const pending=j.status==='pending';
               const label=pending ? (j.attempts ? 'Retry scheduled' : Date.parse(j.due)>Date.now() ? 'Scheduled' : 'Waiting')
                 : j.outcome==='review' ? 'Needs review' : j.outcome==='in_flight' ? 'Confirming' : j.status==='failed' ? 'Failed'
@@ -123,10 +125,14 @@ export function QueueStatus({ accountId }: { accountId: string }) {
                   <div>Queued · {local(j.queued)}</div>
                   {j.history?.map((h,index)=><div key={index}>
                     {local(h.started)} → {h.outcome}{h.finished && ' · '+local(h.finished)}
-                    {h.reply && <div>Public reply · {h.reply}{h.reply==='review' && ' · Check Instagram before responding.'}</div>}
+                    {h.reply && <div>Public reply · {h.reply}{h.retry && ' · Retry after '+local(h.retry)}{h.reply==='review' && ' · Check Instagram before responding.'}</div>}
                   </div>)}
                 </details>}
                 {why && <p className="sm:col-span-2 leading-relaxed"><strong>Why · </strong>{why}</p>}
+                {pending && estimate && <div className="sm:col-span-2 font-medium">
+                  Queue #{estimate.rank} · Estimated {local(new Date(estimate.eta).toISOString())}
+                  {j.deadline && estimate.eta>=Date.parse(j.deadline) && ' · May expire before sending'}
+                </div>}
                 {pending && <div className="sm:col-span-2">Earliest run {local(new Date(Math.max(Date.parse(j.due),Date.parse(data.nextAllowed||'')||0,Date.parse(data.pausedUntil||'')||0)).toISOString())}{j.deadline && ' · Expires '+local(j.deadline)}</div>}
               </div>;
             })}

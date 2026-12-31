@@ -24,3 +24,5 @@ supabase/.temp/
 supabase/.branches/
 
 .autodm-budget/
+
+.standby.cjs

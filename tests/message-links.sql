@@ -77,6 +77,14 @@ begin
     assert (take_comment_reply(array[a::text])->>'message'='❤️') is true,'missing independent reply';
     assert take_comment_reply(array[a::text]) is null;
     assert not claim_public_reply(j,lease,'❤️');
+    update delivery_attempts set reply_due=now()+interval '3 minutes',reply_state='pending'
+      where job_id=j and outcome='accepted';
+    assert take_comment_reply(array[a::text]) is null,'retry too early';
+    update delivery_attempts set reply_due=now()-interval '1 second'
+      where job_id=j and outcome='accepted';
+    assert (take_comment_reply(array[a::text])->>'attempt'='1') is true,'retry missing';
+    assert take_comment_reply(array[a::text]) is null;
+    assert (select count(*)=1 from delivery_attempts where job_id=j and outcome='accepted');
     raise exception sqlstate 'P1001';
   exception when sqlstate 'P1001' then null;
   end;

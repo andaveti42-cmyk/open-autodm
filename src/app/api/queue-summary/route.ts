@@ -1,3 +1,4 @@
+import { forecast } from '@/lib/automation/forecast';
 import { getAuthenticatedUser, unauthorized } from '@/lib/auth';
 import { createServiceClient } from '@/lib/supabase/service';
 import { allowedAccount } from '@/lib/instagram/delivery';
@@ -21,7 +22,14 @@ export async function GET(request: Request): Promise<Response> {
   const [review,activity] = await Promise.all([db.rpc('queue_review',args),db.rpc('queue_activity',args)]);
   const hold = account.delivery_hold || (!account.is_active || !account.delivery_since
     ? 'Manual review required' : !allowedAccount(id) ? 'Disabled on this deployment' : null);
-  return Response.json({ ...data, activity: activity.error ? null : activity.data, review: review.error ? null : review.data, pausedUntil: account.paused_until, hold, nextAllowed: account.delivery_after }, {
+  let activityView=null;
+  if (!activity.error && activity.data) {
+    const {forecast:jobs,sends,...view}=activity.data;
+    const earliest=Math.max(Date.now(),Date.parse(account.delivery_after)||0,Date.parse(account.paused_until)||0);
+    const estimates=hold || data.unresolved ? {} : forecast(jobs,sends ?? [],earliest);
+    activityView={...view,estimates};
+  }
+  return Response.json({ ...data, activity: activityView, review: review.error ? null : review.data, pausedUntil: account.paused_until, hold, nextAllowed: account.delivery_after }, {
     headers: { 'Cache-Control': 'private, no-store' },
   });
 }

@@ -1390,3 +1390,33 @@ test('comment audit ignores own, recent, old, malformed and already queued audie
   assert.equal(r.checked,2);
   assert.equal(r.missing,1);
 });
+
+test('confirmed Graph throttling on HTTP 400 defers only a rejected comment',async()=>{
+  for(const [code,retry] of [[4,true],[613,true],[190,false],[368,false],[100,false]]){
+    const f=transport({comment:true,status:400,response:{error:{code}}});
+    await assert.rejects(f.run());
+    assert.equal(f.calls[1].name,retry?'defer_rejected_comment':'finish_delivery');
+  }
+});
+test('public reply honors Retry-After and never retries ambiguous responses',async()=>{
+  for(const [status,body,retry] of [[429,{error:{code:4}},true],[500,{error:{code:4}},false],[429,{id:'1',error:{code:4}},false]]){
+    const mod=sourceLoader({}, {fetch:async()=>({status,ok:false,headers:{get:()=> '370'},json:async()=>body})})('@/lib/instagram/delivery');
+    await assert.rejects(mod.postPublicReply('123','token','❤️',1),e=>retry?e.retryAfterMs>=370000:!e.retryAfterMs);
+  }
+});
+test('forecast respects conversation order, priority, and rolling limits',()=>{
+  const forecast=sourceLoader()('@/lib/automation/forecast').forecast;
+  const now=Date.now(), jobs=[{id:'first',thread:1,due:now,boost:0},{id:'second',thread:1,due:now,boost:6},{id:'other',thread:2,due:now,boost:5}];
+  const r=forecast(jobs,Array.from({length:10},(_,i)=>now-600000+i*60000),now);
+  assert.equal(r.other.rank,1);assert.equal(r.first.rank,2);assert.equal(r.second.rank,3);
+  assert.equal(r.other.eta,now+3000000);
+  assert.equal(r.second.eta,now+3120000);
+  assert.equal(forecast(jobs,Array(30).fill(now-7200000),now).other.eta,now+79200000);
+});
+test('scan paginates using only cursor, stops cycles, never follows provider URLs',async()=>{
+  const urls=[];
+  const read=async url=>{urls.push(url);return {data:Array(50).fill({id:'1'}),paging:{next:'https://other.invalid/',cursors:{after:'a&b'}}}};
+  const rows=await sourceLoader()('@/lib/automation/commentAudit').readComments('123',read);
+  assert.equal(rows.length,100);assert.equal(urls.length,2);
+  assert.ok(urls[1].startsWith('123/comments?'));assert.ok(urls[1].includes('after=a%26b'));
+});
