@@ -1099,3 +1099,57 @@ test('reply pools trim duplicates and never issue two posts after a rejected can
     ()=>guard.replyAfterDm('123','fixture',PUBLIC_REPLIES));
   assert.equal(posts,1);assert.equal(claims,2);
 });
+
+test('lost acknowledgement never replays A or strands B', async()=>{
+  const done=[], jobs=['a','b'].map(id=>({id,job_type:'auto_dm',payload:{triggerTimestamp:Date.now()}}));
+  const load=sourceLoader({
+    '@/lib/logger':{createLogger:()=>({info(){},error(){}})},
+    '@/lib/automation/queue':{claimDueJobs:async()=>jobs.splice(0,1),markJobDone:async job=>{
+      if(job.id==='a')throw Error('stale');done.push(job.id);
+    }},
+    '@/lib/automation/processJob':{processAutoDmJob:async()=>{}}
+  });
+  const stats=await load('@/lib/automation/engine').processDueJobs(5);
+  assert.deepEqual(done,['b']);assert.equal(stats.interrupted,1);assert.equal(stats.done,1);
+});
+
+test('failed comment retains receipt while later comment is queued',async()=>{
+  let writes=0;
+  const f=fixture({failure:table=>table==='job_queue' && ++writes===1?{message:'offline'}:null});
+  const changes=['a','b'].map(id=>({field:'comments',value:{id,from:{id},media:{id:'post'},text:'link'}}));
+  const inbox=f.load('@/lib/automation/inbox');
+  const id=await inbox.persistWebhook({object:'instagram',entry:[{id:'business',time:Math.floor(Date.now()/1000),changes:[null,...changes]}]});
+  f.db.rpc=async()=>({data:f.db.tables.webhook_inbox});
+  const result=await inbox.drainInbox(id);
+  assert.equal(result.failed,1);assert.equal(result.processed,0);
+  assert.equal(f.db.tables.job_queue[0].payload.triggerEventId,'b');
+});
+
+test('missing diagnostics is not reported as healthy; channels default off',()=>{
+  const ops=sourceLoader()('@/lib/ops');
+  assert.equal(ops.channels().ai,false);assert.equal(ops.channels().telegram,false);
+  const s={health:null,heartbeat:181,totals:{latest:null}};
+  assert.equal(ops.problems(s).length,3);
+});
+
+test('global diagnostics require setup administrator',async()=>{
+  const api=sourceLoader({'@/lib/auth':{getAuthenticatedUser:async()=>({id:'other'})}},{Response})('@/app/api/ops/route');
+  assert.equal((await api.GET(new Request('http://localhost/api/ops'))).status,403);
+});
+
+test('simultaneous alerts reserve one slot per provider and send only aggregate data',async()=>{
+  const slots=new Set(),sent=[],saved=[];
+  const db={rpc:async()=>({data:{health:{sampled_at:new Date().toISOString(),review:1},heartbeat:30,
+    totals:{latest:new Date().toISOString(),failed:1,review:1},advice:'private previous advice'}}),
+    from:()=>({insert:async row=>{
+      if(slots.has(row.kind))return {error:{code:'23505'}};
+      slots.add(row.kind);return {};
+    },update:row=>({eq:()=>({eq:async()=>saved.push(row)})})})};
+  const ops=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>db}},{
+    process:{env:{AUTODM_TELEGRAM_ENABLED:'true',AUTODM_NVIDIA_ENABLED:'true',TELEGRAM_CHAT_ID:'42',TELEGRAM_BOT_TOKEN:'dummy',NVIDIA_API_KEY:'dummy'}},
+    fetch:async(url,options)=>{sent.push(options.body);return {ok:true,json:async()=>({ok:true,choices:[{message:{content:'advice'}}]})}}
+  })('@/lib/ops');
+  await Promise.all([ops.monitor(false),ops.monitor(false)]);
+  assert.equal(sent.length,2);assert.equal(saved.filter(x=>x.state==='sent').length,2);
+  assert.ok(sent.every(body=>!body.includes('private previous advice')&&!body.includes('dummy')));
+});

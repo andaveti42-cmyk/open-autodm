@@ -67,3 +67,25 @@ begin
 end;
 $$;
 rollback;
+
+begin;
+do $$
+declare
+ a uuid:=gen_random_uuid(); j uuid:=gen_random_uuid(); ticket uuid:=gen_random_uuid();
+begin
+ insert into auth.users(id) values(a);
+ insert into instagram_accounts(id,user_id,instagram_user_id,username,access_token_encrypted,delivery_since,delivery_hold)
+ values(a,a,'step','test','dummy',now()-interval '1 day',null);
+ insert into automations(id,user_id,instagram_account_id,name,type) values(a,a,a,'rule','dm_reply');
+ insert into job_queue(id,job_type,payload,dedupe_key,status,locked_at)
+ values(j,'auto_dm',jsonb_build_object('triggerType','dm','automationId',a,'instagramAccountId',a,'triggerEventId','first','triggerUserId','person'),'atomic-step','processing',now());
+ insert into delivery_attempts(id,account_id,job_id,action_key) values(ticket,a,j,'step');
+ assert not finish_delivery_step(ticket,true,null,j,now()-interval '1 second','[]');
+ assert finish_delivery_step(ticket,true,null,j,now(),'[{"type":"text"}]');
+ assert not finish_delivery_step(ticket,true,null,j,now(),'[]');
+ assert (select payload->'remainingResponses' from job_queue where id=j)='[{"type":"text"}]'::jsonb;
+ assert not has_function_privilege('authenticated','ops_snapshot()','execute');
+ assert not has_table_privilege('anon','ops_events','select');
+ assert ops_snapshot()->'totals' is not null;
+end $$;
+rollback;

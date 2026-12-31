@@ -50,84 +50,98 @@ export async function processWebhookPayload(body: MetaWebhookBody): Promise<numb
   }
 
   debugLog('webhook', 'info', 'payload_routing', 'ok', `Processing instagram webhook - ${body.entry.length} entr${body.entry.length === 1 ? 'y' : 'ies'}`, {
-    entryIds: body.entry.map((e) => e.id),
+    entryIds: body.entry.map((e) => e?.id),
   });
 
   const db = createServiceClient();
   let enqueued = 0;
 
+  let failures = 0;
+  let firstError: unknown;
+  function failed(error: unknown) {
+    failures++;
+    firstError ??= error;
+  }
   for (const entry of body.entry) {
-    debugLog('webhook', 'info', 'entry_processing', 'processing', `Entry for IG account ${entry.id}`, {
-      entryId: entry.id,
-      changeFields: entry.changes?.map((c) => c.field) ?? [],
-      messagingCount: entry.messaging?.length ?? 0,
-    });
-
-    const { data: igAccount, error } = await db
-      .from('instagram_accounts')
-      .select('id, instagram_user_id, delivery_hold, delivery_since')
-      .eq('instagram_user_id', entry.id)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (error) throw new Error('Account lookup failed');
-    if (!igAccount) {
-      debugLog('webhook', 'warn', 'ig_account_lookup', 'skipped', `No active IG account for entry.id=${entry.id}`, {
+    try {
+      debugLog('webhook', 'info', 'entry_processing', 'processing', `Entry for IG account ${entry.id}`, {
         entryId: entry.id,
-        hint: 'Meta console "Test" button sends entry.id=0 (fake) - real comments from the connected account are required.',
+        changeFields: entry.changes?.map((c) => c?.field) ?? [],
+        messagingCount: entry.messaging?.length ?? 0,
       });
-      continue;
-    }
 
-    // Capture user choices even while delivery is disabled. Process the entire batch before routing.
-    const eligible: MetaWebhookMessaging[] = [];
-    for (const msg of entry.messaging ?? []) {
-      const echo = !!msg.message?.is_echo;
-      if (msg.read || msg.delivery || !msg.sender?.id || !msg.recipient?.id ||
-          msg.sender.id === msg.recipient.id || !Number.isSafeInteger(msg.timestamp) ||
-          msg.timestamp > Date.now()+60000 || (echo ? msg.sender.id : msg.recipient.id) !== entry.id) continue;
-      const tap = !!(msg.postback || msg.message?.quick_reply);
-      const mid = msg.message?.mid ?? (tap ? `postback_${msg.sender.id}_${msg.timestamp}` : undefined);
-      if (!mid) continue;
-      const hasText = typeof msg.message?.text === 'string' && !!msg.message.text.trim();
-      const text = hasText ? msg.message!.text! : tap ? '[Button]' : isMention(msg) ? '[Story mention]' : '[Media]';
-      if (echo && !hasText) continue;
-      const command = echo ? 'message' : inboxCommand(text);
-      const {data, error: inboxError} = await db.rpc('inbox_record', {
-        p_account: igAccount.id, p_audience: echo ? msg.recipient.id : msg.sender.id,
-        p_mid: mid, p_at: msg.timestamp, p_body: text, p_command: command,
-        p_direction: echo ? 'outgoing' : 'incoming',
-      });
-      if (inboxError) throw new Error('Inbox storage unavailable');
-      if (!echo && (hasText || tap || isMention(msg)) && command === 'message' && data === true) eligible.push(msg);
-    }
-    if (!allowedAccount(igAccount.id) || igAccount.delivery_hold || !igAccount.delivery_since) {
-      logger.info({ accountId: igAccount.id }, 'Delivery disabled. No job created.');
-      continue;
-    }
-    if (entry.changes?.length) {
-      for (const change of entry.changes) {
-        if (change.field === 'comments') {
-          enqueued += await processCommentEvent(igAccount.id as string, entry.id, change.value, entry.time, Date.parse(igAccount.delivery_since));
-        } else {
-          debugLog('webhook', 'info', 'change_field_ignored', 'skipped', `Ignoring change field "${change.field}"`, {
-            field: change.field,
-          });
+      const { data: igAccount, error } = await db
+        .from('instagram_accounts')
+        .select('id, instagram_user_id, delivery_hold, delivery_since')
+        .eq('instagram_user_id', entry.id)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (error) throw new Error('Account lookup failed');
+      if (!igAccount) {
+        debugLog('webhook', 'warn', 'ig_account_lookup', 'skipped', `No active IG account for entry.id=${entry.id}`, {
+          entryId: entry.id,
+          hint: 'Meta console "Test" button sends entry.id=0 (fake) - real comments from the connected account are required.',
+        });
+        continue;
+      }
+
+      // Capture user choices even while delivery is disabled. Process the entire batch before routing.
+      const eligible: MetaWebhookMessaging[] = [];
+      for (const msg of entry.messaging ?? []) {
+        const echo = !!msg.message?.is_echo;
+        if (msg.read || msg.delivery || !msg.sender?.id || !msg.recipient?.id ||
+            msg.sender.id === msg.recipient.id || !Number.isSafeInteger(msg.timestamp) ||
+            msg.timestamp > Date.now()+60000 || (echo ? msg.sender.id : msg.recipient.id) !== entry.id) continue;
+        const tap = !!(msg.postback || msg.message?.quick_reply);
+        const mid = msg.message?.mid ?? (tap ? `postback_${msg.sender.id}_${msg.timestamp}` : undefined);
+        if (!mid) continue;
+        const hasText = typeof msg.message?.text === 'string' && !!msg.message.text.trim();
+        const text = hasText ? msg.message!.text! : tap ? '[Button]' : isMention(msg) ? '[Story mention]' : '[Media]';
+        if (echo && !hasText) continue;
+        const command = echo ? 'message' : inboxCommand(text);
+        const {data, error: inboxError} = await db.rpc('inbox_record', {
+          p_account: igAccount.id, p_audience: echo ? msg.recipient.id : msg.sender.id,
+          p_mid: mid, p_at: msg.timestamp, p_body: text, p_command: command,
+          p_direction: echo ? 'outgoing' : 'incoming',
+        });
+        if (inboxError) throw new Error('Inbox storage unavailable');
+        if (!echo && (hasText || tap || isMention(msg)) && command === 'message' && data === true) eligible.push(msg);
+      }
+      if (!allowedAccount(igAccount.id) || igAccount.delivery_hold || !igAccount.delivery_since) {
+        logger.info({ accountId: igAccount.id }, 'Delivery disabled. No job created.');
+        continue;
+      }
+      if (entry.changes?.length) {
+        for (const change of entry.changes) {
+          if (!change) continue;
+          if (change.field === 'comments') {
+            try {
+              enqueued += await processCommentEvent(igAccount.id as string, entry.id, change.value, entry.time, Date.parse(igAccount.delivery_since));
+            } catch (error) { failed(error); }
+          } else {
+            debugLog('webhook', 'info', 'change_field_ignored', 'skipped', `Ignoring change field "${change.field}"`, {
+              field: change.field,
+            });
+          }
+        }
+      } else if (!entry.messaging?.length) {
+        debugLog('webhook', 'warn', 'entry_empty', 'skipped', `Entry ${entry.id} has no changes and no messaging`, {
+          hint: 'Likely a read-receipt or unsupported event. Check the per-account subscription includes "comments".',
+        });
+      }
+
+      if (entry.messaging) {
+        for (const messaging of eligible) {
+          try {
+            enqueued += await processDmEvent(igAccount.id as string, entry.id, messaging);
+          } catch (error) { failed(error); }
         }
       }
-    } else if (!entry.messaging?.length) {
-      debugLog('webhook', 'warn', 'entry_empty', 'skipped', `Entry ${entry.id} has no changes and no messaging`, {
-        hint: 'Likely a read-receipt or unsupported event. Check the per-account subscription includes "comments".',
-      });
-    }
-
-    if (entry.messaging) {
-      for (const messaging of eligible) {
-        enqueued += await processDmEvent(igAccount.id as string, entry.id, messaging);
-      }
-    }
+    } catch (error) { failed(error); }
   }
-
+  // Keep the durable receipt for retry. Respect STOP storage failures within an entry.
+  if (failures) throw firstError;
   return enqueued;
 }
 
@@ -141,9 +155,9 @@ async function processCommentEvent(
   const debugLog = accountDebugLog(instagramAccountId);
   // Meta occasionally sends comment events without text (sticker/GIF/emoji-only)
   // or without from/media. Never let a malformed event crash the whole batch.
-  if (!comment.id || !comment.from?.id || !comment.media?.id) {
-    debugLog('webhook', 'warn', 'comment_event', 'skipped', `Comment ${comment.id} has no author/media - ignored`, {
-      commentId: comment.id,
+  if (!comment?.id || !comment.from?.id || !comment.media?.id) {
+    debugLog('webhook', 'warn', 'comment_event', 'skipped', `Comment ${comment?.id} has no author/media - ignored`, {
+      commentId: comment?.id,
     });
     return 0;
   }

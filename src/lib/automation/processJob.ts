@@ -1,5 +1,5 @@
 import { isCommentLink, commentFlowError } from '@/lib/automation/commentLink';
-import { DeliveryStop, DeliveryWait, replyAfterDm } from '@/lib/instagram/delivery';
+import { committedSteps, continuations, DeliveryStop, DeliveryWait, replyAfterDm } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
@@ -59,7 +59,7 @@ async function deliverRemaining(
 ): Promise<void> {
   const remaining = responses.filter(hasResponseContent);
   async function checkpoint() {
-    if (!job) return;
+    if (!job || committedSteps.delete(job)) return;
     const { data, error } = await db.from('job_queue')
       .update({ payload: { ...payload, remainingResponses: [...remaining] } })
       .eq('id', job.id).eq('status', 'processing').eq('locked_at', job.locked_at)
@@ -68,6 +68,7 @@ async function deliverRemaining(
   }
   if (!payload.remainingResponses) await checkpoint();
   while (remaining.length) {
+    if (job) continuations.set(job, remaining.slice(1));
     await sendOneResponse(payload.igAccountIgsid,
       { id: payload.triggerUserId }, payload.triggerUserId, remaining[0]!, payload.triggerUsername, accessToken);
     remaining.shift();
@@ -252,6 +253,8 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
       viaPrivateReply: 'commentId' in directRecipient,
     });
 
+    const tail = responses.filter(hasResponseContent).slice(1);
+    if (job && payload.triggerType !== 'comment' && tail.length) continuations.set(job, tail);
     try {
       await sendOneResponse(
         payload.igAccountIgsid,
@@ -350,6 +353,9 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
   });
 
   let messageId: string;
+  if (job && payload.triggerType !== 'comment' && !sessionId && automation.dm_responses?.length) {
+    continuations.set(job, automation.dm_responses.filter(hasResponseContent));
+  }
   try {
     if (hasQuickReply && quickReplyPayload) {
       // 2-step flow: opening message + postback button ("Send me the link")

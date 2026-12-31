@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Instagram, CheckCircle2, XCircle, Loader2, Unlink, AlertTriangle, RefreshCw, Wrench, PauseCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { createBrowserClient } from "@/lib/supabase";
+import OpsPanel from '@/components/OpsPanel';
 import { apiClient, ApiError } from "@/lib/api/client";
 import { useInstagramAccounts, useRefreshInstagramToken, useResubscribeWebhook, useCheckSubscription } from "@/hooks/useInstagramAccounts";
 import { useSetupStatus } from "@/hooks/useSetup";
@@ -160,8 +161,10 @@ function SettingsContent() {
         <div className="w-full max-w-3xl mx-auto space-y-5 pb-16">
             <div>
                 <h1 className="text-xl font-heading font-semibold tracking-tight text-foreground">Settings</h1>
-                <p className="text-[13px] text-muted-foreground mt-1">Delivery is paused. Connect and Check status are available without sending messages.</p>
+                <p className="text-[13px] text-muted-foreground mt-1">Check each account’s connection and delivery status below.</p>
             </div>
+
+            {setup?.canManageCredentials && <OpsPanel />}
 
             {banner && (
                 <div className={cn(

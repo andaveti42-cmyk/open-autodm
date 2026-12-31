@@ -108,7 +108,8 @@ export async function POST(request: Request): Promise<Response> {
   }
   after(async () => {
     try {
-      await drainInbox(receipt);
+      try { await drainInbox(receipt); }
+      catch { logger.error({}, 'Inbox claim failed. Cron will recover the receipt.'); }
       await processDueJobs(5);
     } catch (err) {
       logger.error({ err }, 'Webhook background processing failed (200 already sent)');

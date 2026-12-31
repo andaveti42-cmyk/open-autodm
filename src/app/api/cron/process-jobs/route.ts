@@ -12,6 +12,7 @@
  *  3. Housekeeping: prunes old debug events / rate events / finished jobs.
  */
 
+import { monitor, reserve } from '@/lib/ops';
 import { drainInbox } from '@/lib/automation/inbox';
 import { processDueJobs } from '@/lib/automation/engine';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -45,13 +46,14 @@ async function refreshExpiringTokens(): Promise<number> {
   const db = createServiceClient();
   const threshold = new Date(Date.now() + 10 * 24 * 3600_000).toISOString();
 
-  const { data: accounts } = await db
+  const { data: accounts, error: lookupError } = await db
     .from('instagram_accounts')
     .select('*')
     .eq('is_active', true)
     .not('token_expires_at', 'is', null)
     .lt('token_expires_at', threshold);
 
+  if (lookupError) throw Error('Token scan unavailable');
   let refreshed = 0;
   for (const account of (accounts ?? []) as InstagramAccountRow[]) {
     // Skip already-expired tokens - Meta cannot refresh those; user must reconnect.
@@ -92,29 +94,53 @@ async function handle(request: Request): Promise<Response> {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { data: expired, error: expiryError } = await createServiceClient().rpc('expire_queue_windows');
-  if (expiryError) logger.warn({}, 'Queue expiry check unavailable');
-  const [inbox, drain] = await Promise.all([drainInbox(), processDueJobs(25)]);
-  const { error: heartbeatError } = await createServiceClient().from('queue_heartbeat')
-    .upsert({ id: 1, checked_at: new Date().toISOString() });
-  if (heartbeatError) logger.warn({ err: heartbeatError }, 'Queue heartbeat failed');
-  let tokensRefreshed = 0;
-  // Leave queue processing on every tick. Run maintenance once an hour.
-  if (new Date().getUTCMinutes() === 0) {
-    tokensRefreshed = await refreshExpiringTokens();
-
-    const db = createServiceClient();
-    const historyCleanup = await db.from('inbox_messages').delete()
-      .lt('occurred_at', new Date(Date.now() - 30 * 86400000).toISOString());
-    if (historyCleanup.error) logger.warn({}, 'Inbox history cleanup unavailable');
-    await db.from('oauth_used_states').delete().lt('used_at', new Date(Date.now() - 86400000).toISOString());
-    const { error: cleanupError } = await db.rpc('cleanup_old_rows');
-    if (cleanupError) logger.warn({ err: cleanupError }, 'cleanup_old_rows failed');
+  const db = createServiceClient();
+  let expired = null;
+  let degraded = false;
+  try {
+    const check = await db.rpc('expire_queue_windows');
+    if (check.error) degraded = true;
+    else expired = check.data;
+  } catch { degraded = true; }
+  const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25)]);
+  const inbox = receipts.status === 'fulfilled' ? receipts.value : null;
+  const drain = jobs.status === 'fulfilled' ? jobs.value : null;
+  degraded ||= !inbox || !drain || !!inbox.failed || !!drain.interrupted;
+  // Check the previous heartbeat before replacing it, including after an outage.
+  const periodic = new Date().getUTCMinutes() % 5 === 0;
+  const monitoring = periodic || degraded ? monitor(degraded).catch(() => {
+    logger.warn({}, 'Monitor unavailable');
+  }) : Promise.resolve();
+  if (inbox && drain) {
+    try {
+      const beat = await db.from('queue_heartbeat').upsert({id:1, checked_at:new Date().toISOString()});
+      if (beat.error) degraded = true;
+    } catch { degraded = true; }
   }
-
+  let tokensRefreshed = 0;
+  if (periodic) {
+    try {
+      const slot = await reserve('maintenance', 3600000);
+      if (slot) {
+        const tasks = await Promise.allSettled([
+          refreshExpiringTokens(),
+          db.from('inbox_messages').delete().lt('occurred_at',new Date(Date.now()-30*86400000).toISOString()),
+          db.from('oauth_used_states').delete().lt('used_at',new Date(Date.now()-86400000).toISOString()),
+          db.rpc('cleanup_old_rows')
+        ]);
+        if (tasks[0].status === 'fulfilled') tokensRefreshed = tasks[0].value;
+        if (tasks.some(r => r.status === 'rejected' || (typeof r.value === 'object' && r.value?.error))) {
+          degraded = true;
+          await db.from('ops_events').delete().eq('kind','maintenance').eq('slot',slot);
+        }
+      }
+    } catch { degraded = true; }
+  }
+  await monitoring;
+  if (degraded) logger.warn({}, 'Partial worker failure');
   return Response.json({
-    ok: true,
-    inbox, jobs: drain, expired: expiryError ? null : expired,
+    ok: !degraded,
+    inbox, jobs: drain, expired,
     tokensRefreshed,
     at: new Date().toISOString(),
   });

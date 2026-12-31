@@ -5,6 +5,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServiceClient } from '@/lib/supabase/service';
 import type { JobQueueRow } from '@/lib/types';
 
+// Only the leased job can attach a continuation to its next accepted POST.
+export const committedSteps = new WeakSet<JobQueueRow>();
+export const continuations = new WeakMap<JobQueueRow, unknown[]>();
 const leases = new AsyncLocalStorage<JobQueueRow>();
 export const withDeliveryLease = (job: JobQueueRow, run: () => Promise<void>) => leases.run(job, run);
 
@@ -89,10 +92,13 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
     if (!rejected.error && rejected.data === true) throw new DeliveryWait(retrySeconds * 1000, true);
   }
   try {
-    const ack = await db.rpc('finish_delivery', {
+    const next = messageId && continuations.get(job);
+    const ack = await db.rpc(next ? 'finish_delivery_step' : 'finish_delivery', {
+      ...(next ? {p_job:job.id,p_lease:job.locked_at,p_remaining:next} : {}),
       p_ticket: data.ticket, p_accepted: !!messageId, p_reason: messageId ? null : reason,
     });
     if (ack.error || ack.data !== true) throw new Error();
+    if (next) committedSteps.add(job);
   } catch {
     throw new DeliveryStop('Delivery acknowledgement unavailable. Manual review required.');
   }

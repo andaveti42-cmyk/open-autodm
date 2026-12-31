@@ -22,6 +22,7 @@ import type { JobQueueRow } from '@/lib/types';
 const logger = createLogger('engine');
 
 export interface DrainResult {
+  interrupted?: number;
   claimed: number;
   done: number;
   rescheduled: number;
@@ -37,7 +38,14 @@ export async function processDueJobs(limit: number): Promise<DrainResult> {
     const [job] = await claimDueJobs(1);
     if (!job) break;
     result.claimed += 1;
-    await withDeliveryLease(job, () => runJob(job, result));
+    try {
+      await withDeliveryLease(job, () => runJob(job, result));
+    } catch {
+      // Do not rewrite a lost lease or replay a possibly accepted send.
+      result.interrupted = (result.interrupted ?? 0) + 1;
+      logger.error({}, 'Queue transition interrupted');
+      if (result.interrupted >= 3) break;
+    }
   }
 
   if (result.claimed > 0) {
