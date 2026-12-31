@@ -1153,3 +1153,26 @@ test('simultaneous alerts reserve one slot per provider and send only aggregate 
   assert.equal(sent.length,2);assert.equal(saved.filter(x=>x.state==='sent').length,2);
   assert.ok(sent.every(body=>!body.includes('private previous advice')&&!body.includes('dummy')));
 });
+
+test('monitor receives heartbeat and maintenance failures after all tasks settle',async()=>{
+  let recorded;
+  const db={
+    rpc:async name=>({error:name==='cleanup_old_rows'?{}:null}),
+    from:()=>({
+      upsert:async()=>({error:{}}),
+      select(){return this},eq(){return this},not(){return this},lt:async()=>({data:[]}),
+      delete(){return this}
+    })
+  };
+  const api=sourceLoader({
+    '@/lib/ops':{reserve:async()=>new Date().toISOString(),monitor:async(b,faults)=>{recorded=[b,...faults]}},
+    '@/lib/automation/inbox':{drainInbox:async()=>({failed:0})},
+    '@/lib/automation/engine':{processDueJobs:async()=>({})},
+    '@/lib/supabase/service':{createServiceClient:()=>db},'@/lib/instagram/oauth':{},
+    '@/lib/env':{getEnv:()=>({CRON_SECRET:'fixture'})},'@/lib/crypto':{safeCompare:()=>true},
+    '@/lib/logger':{createLogger:()=>({warn(){}})},'@/lib/debugLog':{}
+  },{Response,Buffer,Date:class extends Date{getUTCMinutes(){return 5}}})('@/app/api/cron/process-jobs/route');
+  const r=await api.GET(new Request('http://localhost/',{headers:{authorization:'Bearer fixture'}}));
+  assert.equal((await r.json()).ok,false);
+  assert.deepEqual(recorded,[true,'heartbeat','database cleanup']);
+});

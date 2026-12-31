@@ -1,6 +1,7 @@
 import { createServiceClient } from '@/lib/supabase/service';
 
 export type Snapshot = {
+  watchdog?:{at:string;state:string}|null; lastOffline?:string|null; lastFault?:string|null;
   heartbeat:number; expired:number; unconfigured:number; advice:string|null; lastIncident:string|null;
   health:null|{sampled_at:string; blocked:number; failed:number; review:number; overdue:number; stale_attempts:number; webhook_backlog:number};
   totals:{latest:string|null; buckets:number; skipped:number; errors:number; failed:number; http:number; accepted:number; review:number};
@@ -16,10 +17,12 @@ export function channels() {
 export function problems(s:Snapshot, now=Date.now()) {
   const h=s.health;
   const issues:string[]=[];
+  if ('watchdog' in s && (!s.watchdog || now-Date.parse(s.watchdog.at)>180000)) issues.push('Independent monitor delayed');
+  else if (s.watchdog?.state==='offline') issues.push('Independent monitor detected missing heartbeat');
   if (!h || now-Date.parse(h.sampled_at)>600000) issues.push('Health sampler delayed');
   if (!s.totals.latest || now-Date.parse(s.totals.latest)>900000) issues.push('Diagnostics delayed');
   if (s.heartbeat>180) issues.push('Worker heartbeat delayed');
-  if (s.lastIncident && now-Date.parse(s.lastIncident)<1800000) issues.push('Worker interruption');
+  if (s.lastIncident && now-Date.parse(s.lastIncident)<1800000) issues.push('Worker interruption' + (s.lastFault && s.lastFault!=='reserved' ? ' · '+s.lastFault : ''));
   if (s.expired) issues.push('Expired Instagram token');
   if (h?.blocked) issues.push('Delivery on hold');
   if (h?.failed) issues.push('Failed jobs');
@@ -43,8 +46,14 @@ export async function reserve(kind:string, ms:number) {
   return error ? null : slot;
 }
 
-export async function monitor(interrupted:boolean) {
-  if(interrupted) await reserve('worker',60000);
+export async function monitor(interrupted:boolean, faults:string[] = []) {
+  if(interrupted) {
+    const slot=new Date(Math.floor(Date.now()/60000)*60000).toISOString();
+    const {error}=await createServiceClient().from('ops_events').upsert({
+      kind:'worker',slot,state:faults.join(', ') || 'worker'
+    },{onConflict:'kind,slot'});
+    if(error) throw Error('Could not record worker failure');
+  }
   const enabled=channels();
   if(!enabled.ai && !enabled.telegram) return;
   const s=await snapshot();

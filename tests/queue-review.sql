@@ -22,6 +22,11 @@ begin
   assert queue_deadline(p||jsonb_build_object('sessionExpiresAtMs',event_ms+60000))
     =to_timestamp((event_ms+60000)::double precision/1000);
   assert queue_review(other,a) is null;
+  assert queue_activity(other,a) is null;
+  update job_queue set last_error='Unknown delivery outcome · HTTP 500 / code -1 secret-content' where id=j;
+  assert queue_activity(a,a)#>>'{items,0,reason}'='Delivery uncertain · HTTP 500';
+  assert queue_activity(a,a)::text not like '%secret-%';
+  update job_queue set last_error='Preflight retries exhausted' where id=j;
   report:=queue_review(a,a);
   assert report::text not like '%secret-%';
   assert report#>>'{items,0,eligible}'='true',report::text;
@@ -87,5 +92,21 @@ begin
  assert not has_function_privilege('authenticated','ops_snapshot()','execute');
  assert not has_table_privilege('anon','ops_events','select');
  assert ops_snapshot()->'totals' is not null;
+end $$;
+rollback;
+
+begin;
+do $$
+begin
+  delete from ops_events where kind in ('watchdog','worker');
+  delete from queue_heartbeat;
+  perform watch_autodm();
+  assert ops_snapshot()#>>'{watchdog,state}'='offline';
+  assert ops_snapshot()->>'lastFault'='heartbeat';
+  delete from ops_events where kind='watchdog';
+  insert into queue_heartbeat(id,checked_at) values(1,now());
+  perform watch_autodm();
+  assert ops_snapshot()#>>'{watchdog,state}'='online';
+  assert not has_function_privilege('authenticated','watch_autodm()','execute');
 end $$;
 rollback;

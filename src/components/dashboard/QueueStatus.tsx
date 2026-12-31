@@ -22,6 +22,19 @@ type Summary = {
 
 const local = (value: string) => new Date(value).toLocaleString();
 
+function explanation(j:Activity['items'][number], hold:string|null) {
+  if(j.outcome==='review' || j.reason?.startsWith('Delivery uncertain') || j.reason==='Action already attempted')
+    return (j.reason || 'Delivery not confirmed')+'. Check Instagram sent messages before retrying.';
+  if(j.outcome==='in_flight') return 'Waiting for confirmation from Instagram. Do not resend.';
+  if(j.status==='pending' && hold) return 'Delivery on hold: '+hold;
+  if(j.reason) return j.reason;
+  if(j.status==='pending') return Date.parse(j.due)>Date.now() ? 'Waiting for scheduled time or delivery limits.' : 'Waiting for the next worker run.';
+  if(j.status==='processing') return 'Worker is processing this job.';
+  if(j.status==='failed') return j.outcome==='accepted' ? 'An earlier step was accepted. Check the conversation before retrying.' : 'Failure reason was not recorded. Check the job ID and time.';
+  if(j.outcome!=='accepted') return 'No confirmed send. No specific reason was recorded.';
+  return null;
+}
+
 export function QueueStatus({ accountId }: { accountId: string }) {
   const { data, isError, refetch } = useQuery({
     queryKey: ['queue-summary', accountId],
@@ -88,15 +101,17 @@ export function QueueStatus({ accountId }: { accountId: string }) {
             {!data.activity.items.length && <p className="text-sm">No jobs yet.</p>}
             <div className="max-h-96 overflow-y-auto divide-y">
             {data.activity.items.map(j=>{
+              const why=explanation(j,data.hold);
               const pending=j.status==='pending';
               const label=pending ? (j.attempts ? 'Retry scheduled' : Date.parse(j.due)>Date.now() ? 'Scheduled' : 'Waiting')
-                : j.outcome==='in_flight' ? 'Confirming' : j.status==='failed' ? 'Failed'
+                : j.outcome==='review' ? 'Needs review' : j.outcome==='in_flight' ? 'Confirming' : j.status==='failed' ? 'Failed'
                 : j.status==='processing' ? 'Processing' : j.outcome==='accepted' ? 'Accepted' : 'Skipped';
               return <div key={j.id} className="grid gap-1 py-3 text-xs sm:grid-cols-[1fr_auto] sm:gap-x-4">
                 <div className="font-medium">{j.name || j.kind.replaceAll('_',' ')} · #{j.id.slice(0,8)}</div>
                 <strong className={label==='Accepted'?'text-emerald-600':label==='Failed'?'text-red-500':'text-foreground'}>{label}</strong>
-                <div className="text-muted-foreground">{local(j.at)} · {j.kind.replaceAll('_',' ')}{j.reason && ' · '+j.reason}</div>
+                <div className="text-muted-foreground">{local(j.at)} · {j.kind.replaceAll('_',' ')}</div>
                 <span>Attempts {Math.min(j.budget,j.attempts+(j.status==='processing'||j.outcome==='accepted'?1:0))}/{j.budget}</span>
+                {why && <p className="sm:col-span-2 leading-relaxed"><strong>Why · </strong>{why}</p>}
                 {pending && <div className="sm:col-span-2">Earliest run {local(new Date(Math.max(Date.parse(j.due),Date.parse(data.nextAllowed||'')||0,Date.parse(data.pausedUntil||'')||0)).toISOString())}{j.deadline && ' · Expires '+local(j.deadline)}</div>}
               </div>;
             })}

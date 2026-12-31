@@ -41,7 +41,7 @@ async function isAuthorized(request: Request): Promise<boolean> {
 
 }
 
-async function refreshExpiringTokens(): Promise<number> {
+async function refreshExpiringTokens(): Promise<{refreshed:number; failed:number}> {
   const env = getEnv();
   const db = createServiceClient();
   const threshold = new Date(Date.now() + 10 * 24 * 3600_000).toISOString();
@@ -54,7 +54,7 @@ async function refreshExpiringTokens(): Promise<number> {
     .lt('token_expires_at', threshold);
 
   if (lookupError) throw Error('Token scan unavailable');
-  let refreshed = 0;
+  let refreshed = 0, failed = 0;
   for (const account of (accounts ?? []) as InstagramAccountRow[]) {
     // Skip already-expired tokens - Meta cannot refresh those; user must reconnect.
     if (account.token_expires_at && new Date(account.token_expires_at) < new Date()) continue;
@@ -63,6 +63,7 @@ async function refreshExpiringTokens(): Promise<number> {
       const current = decrypt(account.access_token_encrypted, env.TOKEN_ENCRYPTION_KEY);
       const result = await refreshLongLivedToken(current);
       if ('error' in result) {
+        failed++;
         debugLog('cron', 'warn', 'token_refresh', 'error',
           `Token refresh failed for @${account.username ?? account.id} (${result.error}, HTTP ${result.status})`,
           { accountId: account.id });
@@ -76,17 +77,18 @@ async function refreshExpiringTokens(): Promise<number> {
         })
         .eq('id', account.id).eq('is_active', true).eq('updated_at', account.updated_at)
         .select('id').maybeSingle();
-      if (saved.error || !saved.data) continue;
+      if (saved.error || !saved.data) { failed++; continue; }
       refreshed += 1;
       debugLog('cron', 'info', 'token_refresh', 'ok', `Token auto-refreshed for @${account.username ?? account.id}`, {
         accountId: account.id,
         daysRemaining: Math.floor(result.expires_in / 86400),
       });
     } catch (err) {
+      failed++;
       logger.warn({ err, accountId: account.id }, 'Token refresh attempt errored');
     }
   }
-  return refreshed;
+  return {refreshed,failed};
 }
 
 async function handle(request: Request): Promise<Response> {
@@ -96,26 +98,23 @@ async function handle(request: Request): Promise<Response> {
 
   const db = createServiceClient();
   let expired = null;
-  let degraded = false;
+  const faults:string[] = [];
   try {
     const check = await db.rpc('expire_queue_windows');
-    if (check.error) degraded = true;
+    if (check.error) faults.push('queue expiry');
     else expired = check.data;
-  } catch { degraded = true; }
+  } catch { faults.push('queue expiry'); }
   const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25)]);
   const inbox = receipts.status === 'fulfilled' ? receipts.value : null;
   const drain = jobs.status === 'fulfilled' ? jobs.value : null;
-  degraded ||= !inbox || !drain || !!inbox.failed || !!drain.interrupted;
-  // Check the previous heartbeat before replacing it, including after an outage.
+  if (!inbox || inbox.failed) faults.push('webhook inbox');
+  if (!drain || drain.interrupted) faults.push('job queue');
   const periodic = new Date().getUTCMinutes() % 5 === 0;
-  const monitoring = periodic || degraded ? monitor(degraded).catch(() => {
-    logger.warn({}, 'Monitor unavailable');
-  }) : Promise.resolve();
   if (inbox && drain) {
     try {
       const beat = await db.from('queue_heartbeat').upsert({id:1, checked_at:new Date().toISOString()});
-      if (beat.error) degraded = true;
-    } catch { degraded = true; }
+      if (beat.error) faults.push('heartbeat');
+    } catch { faults.push('heartbeat'); }
   }
   let tokensRefreshed = 0;
   if (periodic) {
@@ -128,18 +127,34 @@ async function handle(request: Request): Promise<Response> {
           db.from('oauth_used_states').delete().lt('used_at',new Date(Date.now()-86400000).toISOString()),
           db.rpc('cleanup_old_rows')
         ]);
-        if (tasks[0].status === 'fulfilled') tokensRefreshed = tasks[0].value;
-        if (tasks.some(r => r.status === 'rejected' || (typeof r.value === 'object' && r.value?.error))) {
-          degraded = true;
-          await db.from('ops_events').delete().eq('kind','maintenance').eq('slot',slot);
+        const names = ['token refresh','inbox cleanup','OAuth cleanup','database cleanup'];
+        let retry = false;
+        tasks.forEach((r,i)=>{
+          if (r.status === 'rejected' || ('error' in r.value && r.value.error)) {
+            faults.push(names[i]!);
+            retry = true;
+          }
+        });
+        if (tasks[0].status === 'fulfilled') {
+          tokensRefreshed = tasks[0].value.refreshed;
+          if (tasks[0].value.failed) faults.push('token refresh');
+        }
+        if (retry) {
+          const release=await db.from('ops_events').delete().eq('kind','maintenance').eq('slot',slot);
+          if(release.error) faults.push('maintenance release');
         }
       }
-    } catch { degraded = true; }
+    } catch { faults.push('maintenance'); }
   }
-  await monitoring;
-  if (degraded) logger.warn({}, 'Partial worker failure');
+  // Include late failures, even on a tick when notifications are disabled.
+  if (periodic || faults.length) {
+    try { await monitor(faults.length>0, faults); }
+    catch { faults.push('monitor'); }
+  }
+  const degraded = faults.length>0;
+  if (degraded) logger.warn({faults}, 'Partial worker failure');
   return Response.json({
-    ok: !degraded,
+    ok: !degraded, faults,
     inbox, jobs: drain, expired,
     tokensRefreshed,
     at: new Date().toISOString(),

@@ -14,4 +14,4 @@ where kind in ('telegram','ai') order by slot desc limit 20;
 select public.ops_snapshot();
 ~~~
 
-Monitor runs inside the worker, so a complete worker outage requires independent uptime monitoring. Raw provider responses are never stored. If a deployment fails, revert the application version and retain both additive migrations. Disable external switches if needed. Do not replay failed jobs in bulk.
+Apply the watchdog migration. Supabase Cron checks queue_heartbeat every minute independently of Next.js. After 180 seconds without a heartbeat it records an offline event and raises a PostgreSQL warning. Check ops_snapshot() in SQL Editor while the app is unavailable. External channels still require a running worker. A Supabase outage or a failure affecting only the web UI requires separate monitoring. Dashboard → Message queue shows the latest 100 jobs per account and safe reasons when available. Raw provider responses are never stored. If a deployment fails, revert the application version and retain both additive migrations. Disable external switches if needed. Do not replay failed jobs in bulk.

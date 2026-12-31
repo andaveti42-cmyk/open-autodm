@@ -17,6 +17,9 @@ export default function OpsPanel(){
     </div>
     {isError ? <p role="alert">Health data unavailable. Check Supabase and refresh.</p> : s && <>
       <p className={s.issues.length?'text-amber-600':'text-emerald-600'}>{s.issues.join(' · ') || 'No active alerts'} · Heartbeat {s.heartbeat}s ago</p>
+      <p className="text-xs text-muted-foreground">Supabase watchdog · {s.watchdog ? s.watchdog.state+' · '+new Date(s.watchdog.at).toLocaleString() : 'Awaiting check'}</p>
+      {s.lastOffline && <p>Last missing heartbeat · {new Date(s.lastOffline).toLocaleString()}</p>}
+      {s.lastIncident && <p>Last incident · {new Date(s.lastIncident).toLocaleString()} · {s.lastFault || 'Worker interrupted'}</p>}
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {Object.entries({Accepted:s.totals.accepted,Failed:s.totals.failed,Review:s.totals.review,'HTTP 5xx':s.totals.http,'No rule':s.totals.skipped,'Debug errors':s.totals.errors,'Overdue now':s.health?.overdue,'On hold now':s.health?.blocked}).map(([k,v])=>
           <div key={k} className="bg-muted/60 rounded-xl p-3"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="font-semibold text-lg tabular-nums">{v??'—'}</dd></div>)}
