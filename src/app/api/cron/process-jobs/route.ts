@@ -15,6 +15,8 @@
 import { monitor, reserve } from '@/lib/ops';
 import { drainInbox } from '@/lib/automation/inbox';
 import { processDueJobs } from '@/lib/automation/engine';
+import { scanComments } from '@/lib/automation/scanComments';
+import { runPublicReply } from '@/lib/automation/publicReply';
 import { createServiceClient } from '@/lib/supabase/service';
 import { refreshLongLivedToken } from '@/lib/instagram/oauth';
 import { decrypt, encrypt, safeCompare } from '@/lib/crypto';
@@ -146,7 +148,9 @@ async function handle(request: Request): Promise<Response> {
   const maintenance = periodic ? runMaintenance(true,faults,start+30000).catch(()=>{
     faults.push('maintenance'); return 0;
   }) : Promise.resolve(0);
-  const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25,start+23000)]);
+  const audit = periodic ? scanComments().then(() => true, () => false) : true;
+  const reply = runPublicReply().then(() => true, () => false);
+  const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25, start + 23000, 3)]);
   const inbox = receipts.status === 'fulfilled' ? receipts.value : null;
   const drain = jobs.status === 'fulfilled' ? jobs.value : null;
   if (!inbox || inbox.failed) faults.push('webhook inbox');
@@ -159,6 +163,8 @@ async function handle(request: Request): Promise<Response> {
     } catch { faults.push('heartbeat'); }
   }
   const tokensRefreshed = await maintenance;
+  if (!await audit) faults.push('comment audit');
+  if (!await reply) faults.push('public reply');
   // Include late failures, even on a tick when notifications are disabled.
   if (periodic || faults.length) {
     try { await monitor(faults.length>0, faults); }

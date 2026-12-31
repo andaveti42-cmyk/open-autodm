@@ -65,12 +65,32 @@ begin
   update automations set comment_reply_options=array['❤️','👍'] where id=a;
   assert not claim_public_reply(j,lease,'❤️');
   assert finish_delivery((result->>'ticket')::uuid,true,null);
+  assert (select jsonb_array_length(item->'history')=2 and item->'history'->1->>'outcome'='accepted'
+    from jsonb_array_elements(queue_activity(a,a)->'items') item where item->>'id'=j::text)
+    is true,'missing delivery history after rejection and acceptance';
+  assert not has_function_privilege('authenticated','take_comment_reply(text[])','execute');
+  assert take_comment_reply(array[gen_random_uuid()::text]) is null;
+  update instagram_accounts set delivery_hold='stop' where id=a;
+  assert take_comment_reply(array[a::text]) is null;
+  update instagram_accounts set delivery_hold=null where id=a;
+  begin
+    assert (take_comment_reply(array[a::text])->>'message'='❤️') is true,'missing independent reply';
+    assert take_comment_reply(array[a::text]) is null;
+    assert not claim_public_reply(j,lease,'❤️');
+    raise exception sqlstate 'P1001';
+  exception when sqlstate 'P1001' then null;
+  end;
   assert not claim_public_reply(j,lease,'wrong');
   assert not claim_public_reply(j,lease,'👍');
   assert claim_public_reply(j,lease,'❤️');
   assert not claim_public_reply(j,lease,'❤️');
   result:=reserve_delivery(j,lease,'creator','{"comment_id":"comment2"}');
   assert result ? 'blocked',result::text;
+  assert not has_function_privilege('anon','take_comment_audit(text[])','execute');
+  assert take_comment_audit(array[gen_random_uuid()::text]) is null;
+  assert (take_comment_audit(array[a::text])->>'rule'=a::text) is true;
+  assert take_comment_audit(array[a::text]) is null;
+  assert queue_activity(a,a)::text not like '%dummy%';
 end;
 $$;
 rollback;

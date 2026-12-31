@@ -74,8 +74,8 @@ async function finish(job: JobQueueRow, values: Partial<JobQueueRow>): Promise<v
   if (error || !data) throw new Error('Queue update failed or lease expired');
 }
 
-export function markJobDone(job: JobQueueRow): Promise<void> {
-  return finish(job, { status: 'done', last_error: null });
+export function markJobDone(job: JobQueueRow, reason: string | null = null): Promise<void> {
+  return finish(job, { status: 'done', last_error: reason });
 }
 
 export function markJobFailed(job: JobQueueRow, message: string): Promise<void> {

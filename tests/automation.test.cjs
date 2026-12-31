@@ -1344,3 +1344,49 @@ test('unreadable subscription response or outage does not report success',async(
     assert.equal((await api.subscribeToWebhookFields('creator','dummy')).ok,false);
   }
 });
+
+test('slow account does not block another account in the same cron tick',async()=>{
+  const jobs=['a','b','c','d'].map(id=>({id,job_type:'auto_dm',payload:{instagramAccountId:id,triggerTimestamp:Date.now()}}));
+  let active=0, peak=0;
+  const load=sourceLoader({
+    '@/lib/logger':{createLogger:()=>({info(){},error(){}})},
+    '@/lib/automation/queue':{claimDueJobs:async n=>jobs.splice(0,n),markJobDone:async()=>{}},
+    '@/lib/automation/processJob':{processAutoDmJob:async()=>{
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setTimeout(resolve,15));
+      active--;
+    }}
+  });
+  const stats=await load('@/lib/automation/engine').processDueJobs(3,Infinity,3);
+  assert.equal(stats.done,3);assert.equal(jobs.length,1);assert.equal(peak,3);
+});
+
+test('confirmation allows two delayed reads but never repeats the follow card',async()=>{
+  const f=fixture({follow:true,follows:false,automation:{ask_to_follow_enabled:true},session:{current_step:2},payload:{sessionStep:2}});
+  const run=f.load('@/lib/automation/processJob').processFollowUpDmJob;
+  await assert.rejects(run(f.payload,0),e=>e.retryAfterMs===20000);
+  await assert.rejects(run(f.payload,1),e=>e.retryAfterMs===40000);
+  await run(f.payload,2);
+  assert.equal(f.sends.length,0);
+});
+
+test('public reply timeout requires review and never hits the DM endpoint',async()=>{
+  const urls=[], states=[];
+  const db={rpc:async()=>({data:{account:'account',id:'attempt',comment:'123',message:'❤️',token:'encrypted'}}),
+    from:()=>({update(v){states.push(v.reply_state);return this},eq(){return this},select(){return this},single:async()=>({data:{id:'attempt'}})})};
+  const load=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>db},'@/lib/env':{getEnv:()=>({})},
+    '@/lib/crypto':{decrypt:()=> 'fixture'}},{fetch:async url=>{urls.push(url);throw Error('timeout')}});
+  await assert.rejects(load('@/lib/automation/publicReply').runPublicReply());
+  assert.deepEqual(states,['review']);
+  assert.deepEqual(urls,['https://graph.instagram.com/v23.0/123/replies']);
+});
+
+test('comment audit ignores own, recent, old, malformed and already queued audiences',()=>{
+  const audit=sourceLoader()('@/lib/automation/commentAudit').auditCounts;
+  const now=Date.now();
+  const comment=(id,age)=>({from:{id},timestamp:new Date(now-age).toISOString()});
+  const r=audit([comment('1',200000),comment('2',100),comment('3',600000),{},comment('4',190000),
+    comment('5',190000),comment('5',180000)],'1',now-500000,now,['4']);
+  assert.equal(r.checked,2);
+  assert.equal(r.missing,1);
+});

@@ -9,7 +9,9 @@ type ReviewItem = {
 };
 type Activity = {
   accepted:number;
+  audit?:{at:string; checked:number|null; missing:number|null; post:string|null}|null;
   items:{id:string; kind:string; name:string|null; status:string; at:string; due:string; deadline:string|null;
+    queued?:string; history?:{started:string; finished:string|null; outcome:string; reply:string|null}[]|null;
     attempts:number; budget:number; outcome:string|null; reason:string|null}[];
 };
 type Summary = {
@@ -98,6 +100,11 @@ export function QueueStatus({ accountId }: { accountId: string }) {
           {data.activity && <div className="space-y-3 border-t pt-4">
             <h3 className="text-sm font-semibold">Recent jobs · latest 100</h3>
             <p className="text-xs text-muted-foreground">Temporary checks and confirmed comment DM rate limits retry with increasing delays. Unknown outcomes require review. Times are local.</p>
+            {data.activity.audit && <p className="text-xs">
+              Comment sample · {local(data.activity.audit.at)} · {data.activity.audit.checked===null
+                ? 'No sample available yet'
+                : 'Post '+data.activity.audit.post+' · '+data.activity.audit.missing+' of '+data.activity.audit.checked+' commenters without a queue receipt. No automatic resend.'}
+            </p>}
             {!data.activity.items.length && <p className="text-sm">No jobs yet.</p>}
             <div className="max-h-96 overflow-y-auto divide-y">
             {data.activity.items.map(j=>{
@@ -111,6 +118,14 @@ export function QueueStatus({ accountId }: { accountId: string }) {
                 <strong className={label==='Accepted'?'text-emerald-600':label==='Failed'?'text-red-500':'text-foreground'}>{label}</strong>
                 <div className="text-muted-foreground">{local(j.at)} · {j.kind.replaceAll('_',' ')}</div>
                 <span>Attempts {Math.min(j.budget,j.attempts+(j.status==='processing'||j.outcome==='accepted'?1:0))}/{j.budget}</span>
+                {j.queued && <details className="sm:col-span-2">
+                  <summary className="cursor-pointer">Delivery history · {j.history?.length ?? 0} send attempts</summary>
+                  <div>Queued · {local(j.queued)}</div>
+                  {j.history?.map((h,index)=><div key={index}>
+                    {local(h.started)} → {h.outcome}{h.finished && ' · '+local(h.finished)}
+                    {h.reply && <div>Public reply · {h.reply}{h.reply==='review' && ' · Check Instagram before responding.'}</div>}
+                  </div>)}
+                </details>}
                 {why && <p className="sm:col-span-2 leading-relaxed"><strong>Why · </strong>{why}</p>}
                 {pending && <div className="sm:col-span-2">Earliest run {local(new Date(Math.max(Date.parse(j.due),Date.parse(data.nextAllowed||'')||0,Date.parse(data.pausedUntil||'')||0)).toISOString())}{j.deadline && ' · Expires '+local(j.deadline)}</div>}
               </div>;

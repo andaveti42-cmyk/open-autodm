@@ -42,6 +42,7 @@ async function main() {
     }
     await db.query(fs.readFileSync(path.join(__dirname,'recovery.sql'),'utf8'));
     console.log('PASS recovery.sql');
+    await db.query(fs.readFileSync(path.join(__dirname,'priority.sql'),'utf8'));
     await db.query(fs.readFileSync(path.join(__dirname,'queue.integration.sql'),'utf8'));
     console.log('PASS queue.integration.sql');
     await db.query(fs.readFileSync(path.join(__dirname,'ownership.sql'),'utf8'));

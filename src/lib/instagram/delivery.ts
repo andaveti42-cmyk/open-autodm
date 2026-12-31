@@ -148,6 +148,11 @@ export async function replyAfterDm(commentId: string, token: string, options: st
     if (data === true) { text=candidate; break; }
   }
   if (!text) return;
+  await postPublicReply(commentId,token,text);
+}
+
+export async function postPublicReply(commentId:string,token:string,text:string) {
+  if (!/^\d+$/.test(commentId) || !validPublicReply(text)) throw new Error('Invalid public reply');
   const response = await fetch('https://graph.instagram.com/v23.0/' + commentId + '/replies', {
     method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
     headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},

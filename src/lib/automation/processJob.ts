@@ -1,5 +1,5 @@
 import { isCommentLink, commentFlowError } from '@/lib/automation/commentLink';
-import { sendSessionStep, committedSteps, continuations, DeliveryStop, DeliveryWait, replyAfterDm } from '@/lib/instagram/delivery';
+import { sendSessionStep, committedSteps, continuations, DeliveryStop, DeliveryWait } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
@@ -219,15 +219,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 
   await markJobStatus(db, payload, 'processing', null);
 
-  const acknowledgeComment = async () => {
-    if (commentLink && automation.comment_reply_options?.length) {
-      try {
-        await replyAfterDm(payload.triggerEventId, accessToken, automation.comment_reply_options);
-      } catch {
-        logger.warn({ jobId: payload.triggerEventId }, 'Optional public reply failed after DM');
-      }
-    }
-  };
+  // PostgreSQL schedules public replies on confirmed DM acceptance.
   // Compose + send the opening DM ─────────────────────────────────────
   if (!automation.dm_opening_message_enabled || !automation.dm_opening_message.trim()) {
     // Opening message is off - the FIRST response becomes the initial DM.
@@ -279,7 +271,6 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
       logger.error({ err: directLogError }, 'Failed to insert dm_sent_log entry (direct response)');
     }
     await markJobStatus(db, payload, 'sent', null, new Date());
-    await acknowledgeComment();
     await db.rpc('increment_automation_dms_sent', { automation_id: payload.automationId });
     if (payload.triggerType !== 'comment') {
       await deliverRemaining(db, payload, responses.filter(hasResponseContent).slice(1), accessToken, job);
@@ -392,7 +383,6 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 
   await markJobStatus(db, payload, 'sent', null, new Date());
 
-  await acknowledgeComment();
 
   if (sessionId) {
     await db.from('dm_logs').insert({
@@ -444,7 +434,7 @@ export async function processAutoDmJob(payload: AutoDmJobPayload, attempt: numbe
 // Follow-up processor (quick-reply / postback tap)
 // ═══════════════════════════════════════════════════════════════════════════
 
-export async function processFollowUpDmJob(payload: AutoDmJobPayload): Promise<void> {
+export async function processFollowUpDmJob(payload: AutoDmJobPayload, attempts = 0): Promise<void | 'Follow not confirmed'> {
   const debugLog = accountDebugLog(payload.instagramAccountId);
   const db = createServiceClient();
   const env = getEnv();
@@ -597,8 +587,9 @@ export async function processFollowUpDmJob(payload: AutoDmJobPayload): Promise<v
     });
 
     if (follows === false) {
-      // No repeated nudges. A fresh confirmation tap may recheck the profile.
-      return;
+      // A new follow may not be visible yet. Only repeat the read.
+      if (attempts < 2) throw new FollowRecheck(attempts === 0 ? 20000 : 40000);
+      return 'Follow not confirmed';
     }
 
     debugLog('worker', 'info', 'follow_check', 'ok',
@@ -713,3 +704,5 @@ export async function markJobStatus(
   );
   if (error) logger.warn({ err: error, status }, 'Failed to upsert dm_job status');
 }
+
+export class FollowRecheck extends DeliveryWait {}
