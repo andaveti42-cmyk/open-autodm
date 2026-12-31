@@ -41,7 +41,7 @@ async function isAuthorized(request: Request): Promise<boolean> {
 
 }
 
-async function refreshExpiringTokens(): Promise<{refreshed:number; failed:number}> {
+async function refreshExpiringTokens(stopAt:number): Promise<{refreshed:number; failed:number; deferred:boolean}> {
   const env = getEnv();
   const db = createServiceClient();
   const threshold = new Date(Date.now() + 10 * 24 * 3600_000).toISOString();
@@ -56,6 +56,7 @@ async function refreshExpiringTokens(): Promise<{refreshed:number; failed:number
   if (lookupError) throw Error('Token scan unavailable');
   let refreshed = 0, failed = 0;
   for (const account of (accounts ?? []) as InstagramAccountRow[]) {
+    if (Date.now() >= stopAt) return {refreshed,failed,deferred:true};
     // Skip already-expired tokens - Meta cannot refresh those; user must reconnect.
     if (account.token_expires_at && new Date(account.token_expires_at) < new Date()) continue;
 
@@ -88,42 +89,18 @@ async function refreshExpiringTokens(): Promise<{refreshed:number; failed:number
       logger.warn({ err, accountId: account.id }, 'Token refresh attempt errored');
     }
   }
-  return {refreshed,failed};
+  return {refreshed,failed,deferred:false};
 }
 
-async function handle(request: Request): Promise<Response> {
-  if (!(await isAuthorized(request))) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const db = createServiceClient();
-  let expired = null;
-  const faults:string[] = [];
-  try {
-    const check = await db.rpc('expire_queue_windows');
-    if (check.error) faults.push('queue expiry');
-    else expired = check.data;
-  } catch { faults.push('queue expiry'); }
-  const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25)]);
-  const inbox = receipts.status === 'fulfilled' ? receipts.value : null;
-  const drain = jobs.status === 'fulfilled' ? jobs.value : null;
-  if (!inbox || inbox.failed) faults.push('webhook inbox');
-  if (!drain || drain.interrupted) faults.push('job queue');
-  if (drain?.failed) faults.push('delivery job failed');
-  const periodic = new Date().getUTCMinutes() % 5 === 0;
-  if (inbox && drain) {
-    try {
-      const beat = await db.from('queue_heartbeat').upsert({id:1, checked_at:new Date().toISOString()});
-      if (beat.error) faults.push('heartbeat');
-    } catch { faults.push('heartbeat'); }
-  }
+async function runMaintenance(periodic:boolean, faults:string[], stopAt:number) {
+  const db=createServiceClient();
   let tokensRefreshed = 0;
   if (periodic) {
     try {
       const slot = await reserve('maintenance', 3600000);
       if (slot) {
         const tasks = await Promise.allSettled([
-          refreshExpiringTokens(),
+          refreshExpiringTokens(stopAt),
           db.from('inbox_messages').delete().lt('occurred_at',new Date(Date.now()-30*86400000).toISOString()),
           db.from('oauth_used_states').delete().lt('used_at',new Date(Date.now()-86400000).toISOString()),
           db.rpc('cleanup_old_rows')
@@ -138,6 +115,7 @@ async function handle(request: Request): Promise<Response> {
         });
         if (tasks[0].status === 'fulfilled') {
           tokensRefreshed = tasks[0].value.refreshed;
+          if (tasks[0].value.deferred) retry = true;
           if (tasks[0].value.failed) faults.push('token refresh');
         }
         if (retry) {
@@ -147,6 +125,40 @@ async function handle(request: Request): Promise<Response> {
       }
     } catch { faults.push('maintenance'); }
   }
+  return tokensRefreshed;
+}
+
+async function handle(request: Request): Promise<Response> {
+  const start=Date.now();
+  if (!(await isAuthorized(request))) {
+    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const db = createServiceClient();
+  let expired = null;
+  const faults:string[] = [];
+  try {
+    const check = await db.rpc('expire_queue_windows');
+    if (check.error) faults.push('queue expiry');
+    else expired = check.data;
+  } catch { faults.push('queue expiry'); }
+  const periodic = new Date(start).getUTCMinutes() % 5 === 0;
+  const maintenance = periodic ? runMaintenance(true,faults,start+30000).catch(()=>{
+    faults.push('maintenance'); return 0;
+  }) : Promise.resolve(0);
+  const [receipts, jobs] = await Promise.allSettled([drainInbox(), processDueJobs(25,start+23000)]);
+  const inbox = receipts.status === 'fulfilled' ? receipts.value : null;
+  const drain = jobs.status === 'fulfilled' ? jobs.value : null;
+  if (!inbox || inbox.failed) faults.push('webhook inbox');
+  if (!drain || drain.interrupted) faults.push('job queue');
+  if (drain?.failed) faults.push('delivery job failed');
+  if (inbox && drain) {
+    try {
+      const beat = await db.from('queue_heartbeat').upsert({id:1, checked_at:new Date().toISOString()});
+      if (beat.error) faults.push('heartbeat');
+    } catch { faults.push('heartbeat'); }
+  }
+  const tokensRefreshed = await maintenance;
   // Include late failures, even on a tick when notifications are disabled.
   if (periodic || faults.length) {
     try { await monitor(faults.length>0, faults); }

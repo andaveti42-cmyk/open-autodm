@@ -27,17 +27,14 @@ function emit(level: LogLevel, scope: string, ctx: Record<string, unknown>, msg:
   else console.log(line);
 }
 
-/** Redact anything that looks like a secret and serialize Error objects. */
+// Only operational counters and known categories may leave the process.
 function sanitize(ctx: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(ctx)) {
-    if (/token|secret|password|authorization/i.test(key)) {
-      out[key] = '[redacted]';
-    } else if (value instanceof Error) {
-      out[key] = { name: value.name, message: value.message };
-    } else {
-      out[key] = value;
-    }
+  for (const [key,value] of Object.entries(ctx)) {
+    if (/^(status|attempt|attempts|claimed|done|failed|rescheduled|interrupted|count|responseIndex|responseCount|sessionStep)$/.test(key)
+        && typeof value === 'number' && Number.isFinite(value)) out[key]=value;
+    if (key==='err' && value) out.error=true;
+    if (key==='faults' && Array.isArray(value)) out.faultCount=value.length;
   }
   return out;
 }

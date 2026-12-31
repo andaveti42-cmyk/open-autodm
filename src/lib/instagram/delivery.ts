@@ -8,6 +8,12 @@ import type { JobQueueRow } from '@/lib/types';
 // Only the leased job can attach a continuation to its next accepted POST.
 export const committedSteps = new WeakSet<JobQueueRow>();
 export const continuations = new WeakMap<JobQueueRow, unknown[]>();
+const followUp = new AsyncLocalStorage<{prompt:boolean; committed:boolean}>();
+export async function sendSessionStep(prompt:boolean,send:()=>Promise<unknown>) {
+  const step={prompt,committed:false};
+  await followUp.run(step,send);
+  return step.committed;
+}
 const leases = new AsyncLocalStorage<JobQueueRow>();
 export const withDeliveryLease = (job: JobQueueRow, run: () => Promise<void>) => leases.run(job, run);
 
@@ -95,11 +101,15 @@ export async function guardedMessage(igsid: string, token: string, endpoint: str
   }
   try {
     const next = messageId && continuations.get(job);
-    const ack = await db.rpc(next ? 'finish_delivery_step' : 'finish_delivery', {
+    const step = messageId && job.job_type==='follow_up' ? followUp.getStore() : undefined;
+    const ack = step ? await db.rpc('finish_session_delivery',{
+      p_ticket:data.ticket,p_job:job.id,p_lease:job.locked_at,p_prompt:step.prompt
+    }) : await db.rpc(next ? 'finish_delivery_step' : 'finish_delivery', {
       ...(next ? {p_job:job.id,p_lease:job.locked_at,p_remaining:next} : {}),
       p_ticket: data.ticket, p_accepted: !!messageId, p_reason: messageId ? null : reason,
     });
     if (ack.error || ack.data !== true) throw new Error();
+    if (step) step.committed=true;
     if (next) committedSteps.add(job);
   } catch {
     throw new DeliveryStop('Delivery acknowledgement unavailable. Manual review required.');

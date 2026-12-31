@@ -46,12 +46,20 @@ export async function reserve(kind:string, ms:number) {
   return error ? null : slot;
 }
 
+let incidentSequence=Math.floor(Math.random()*1000);
 export async function recordFaults(faults:string[]) {
-    const slot=new Date(Math.floor(Date.now()/60000)*60000).toISOString();
-    const {error}=await createServiceClient().from('ops_events').upsert({
-      kind:'worker',slot,state:faults.join(', ') || 'worker'
-    },{onConflict:'kind,slot'});
-    if(error) throw Error('Could not record worker failure');
+  // Postgres stores microseconds. Use INSERT, never overwrite simultaneous faults.
+  const db=createServiceClient();
+  const time=new Date(Date.now()).toISOString().slice(0,-1);
+  for(let attempt=0;attempt<5;attempt++){
+    const micros=(incidentSequence++ % 1000).toString().padStart(3,'0');
+    const {error}=await db.from('ops_events').insert({
+      kind:'worker',slot:time+micros+'Z',state:faults.join(', ') || 'worker'
+    });
+    if(!error) return;
+    if(error.code!=='23505') break;
+  }
+  throw Error('Could not record worker failure');
 }
 
 export async function monitor(interrupted:boolean, faults:string[] = []) {

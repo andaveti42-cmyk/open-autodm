@@ -17,7 +17,7 @@ import { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from './ThemeProvider';
 import { createBrowserClient } from '@/lib/supabase';
-import { useAuthStore } from '@/lib/store';
+import { useAccountStore, useAuthStore } from '@/lib/store';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,25 +34,27 @@ function AuthListener() {
   useEffect(() => {
     const supabase = createBrowserClient();
 
-    // Fire once immediately to get the current session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        setAuth(session.user, session);
-      } else {
-        clearAuth();
+    let active=true;
+    let observed=false;
+    let owner:string|null|undefined;
+    const apply=(session:import('@supabase/supabase-js').Session|null)=>{
+      const id=session?.user.id ?? null;
+      if (owner !== undefined && id !== owner) {
+        queryClient.clear();
+        useAccountStore.getState().setActiveAccount(null);
       }
-    });
-
-    // Keep the store in sync on auth state changes
+      owner=id;
+      if(session) setAuth(session.user,session);
+      else clearAuth();
+    };
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) {
-        setAuth(session.user, session);
-      } else {
-        clearAuth();
-      }
+      observed=true;
+      if(active) apply(session);
     });
-
-    return () => subscription.unsubscribe();
+    void supabase.auth.getSession().then(({data:{session}})=>{
+      if(active && !observed) apply(session);
+    });
+    return () => { active=false; subscription.unsubscribe(); };
   }, [setAuth, clearAuth]);
 
   return null;

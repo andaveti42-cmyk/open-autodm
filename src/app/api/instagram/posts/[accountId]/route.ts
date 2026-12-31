@@ -1,3 +1,4 @@
+import { graphRead } from '@/lib/instagram/api';
 /**
  * GET /api/instagram/posts/:accountId - the creator's media grid.
  * Cursor-paginated from the Meta Graph API, with a short in-memory cache
@@ -92,14 +93,13 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
   const fields = 'id,media_type,thumbnail_url,media_url,permalink,timestamp,caption,like_count,comments_count';
   const afterParam = after ? `&after=${encodeURIComponent(after)}` : '';
-  const mediaUrl = `${META_GRAPH_BASE}/${igAccount.instagram_user_id}/media?fields=${fields}&limit=${limit}${afterParam}&access_token=${accessToken}`;
+  const mediaUrl = `${META_GRAPH_BASE}/${igAccount.instagram_user_id}/media?fields=${fields}&limit=${limit}${afterParam}`;
 
   let metaResponse: MetaMediaResponse;
   try {
-    const res = await fetch(mediaUrl);
+    const res = await fetch(mediaUrl,graphRead(accessToken));
     if (!res.ok) {
-      const body = await res.text();
-      logger.error({ accountId, status: res.status, body: body.slice(0, 300) }, 'Meta media fetch failed');
+      logger.error({ status: res.status }, 'Meta media fetch failed');
       return Response.json({ error: 'Failed to fetch posts from Instagram' }, { status: 502 });
     }
     metaResponse = (await res.json()) as MetaMediaResponse;

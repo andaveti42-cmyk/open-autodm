@@ -43,10 +43,10 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   const result = await subscribeToWebhookFields(account.instagram_user_id as string, accessToken);
   if (!result.ok) {
     return Response.json(
-      { error: 'resubscription_failed', message: `Meta API error: ${result.body.slice(0, 300)}` },
+      { error: 'resubscription_failed', message: 'Instagram subscription failed. Check account permissions.' },
       { status: 502 }
     );
   }
 
-  return Response.json({ success: true, subscribedFields: WEBHOOK_SUBSCRIBED_FIELDS, meta: result.body });
+  return Response.json({ success: true, subscribedFields: WEBHOOK_SUBSCRIBED_FIELDS });
 }

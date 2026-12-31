@@ -1238,3 +1238,109 @@ test('a lost receipt lease cannot count as successfully acknowledged',async()=>{
   const stats=await inbox.drainInbox('receipt');
   assert.equal(stats.processed,0);assert.equal(stats.failed,1);
 });
+
+test('provider reads keep credentials out of URLs and cannot wait indefinitely',async()=>{
+  const calls=[];
+  const api=sourceLoader({'@/lib/logger':{createLogger:()=>({warn(){}})},'@/lib/debugLog':{debugLog(){}}},
+    {URLSearchParams,fetch:async(url,init)=>{calls.push({url,init});return new Response(JSON.stringify({username:'fixture',data:[]}),{status:200})}})('@/lib/instagram/api');
+  await api.getAudienceProfile('user','fixture-private');
+  await api.getSubscribedFields('user','fixture-private');
+  await api.subscribeToWebhookFields('user','fixture-private');
+  assert.equal(calls.length,3);
+  for(const {url,init} of calls){
+    assert.ok(!url.includes('fixture-private'));
+    assert.ok(init.signal instanceof AbortSignal);
+    assert.equal(init.redirect,'error');
+    assert.ok(init.headers.Authorization==='Bearer fixture-private' || String(init.body).includes('fixture-private'));
+  }
+});
+
+test('application logs exclude provider responses, nested secrets and free-form errors',()=>{
+  const lines=[];
+  const logger=sourceLoader({}, {console:{warn:line=>lines.push(line)}})('@/lib/logger').createLogger('probe');
+  logger.warn({status:502,body:'PRIVATE',info:{Authorization:'PRIVATE'},err:new Error('PRIVATE'),dedupeKey:'PRIVATE'},'test');
+  assert.equal(JSON.parse(lines[0]).status,502);
+  assert.ok(!lines[0].includes('PRIVATE'));
+});
+
+test('two unrelated incidents at the same instant both survive',async()=>{
+  const rows=new Map();
+  const save=async row=>{rows.set(row.kind+row.slot,row.state);return {}};
+  const ops=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>({from:()=>({insert:save,upsert:save})})}},
+    {Date:class extends Date{static now(){return 180000}}})('@/lib/ops');
+  await Promise.all([ops.recordFaults(['heartbeat']),ops.recordFaults(['delivery job failed'])]);
+  assert.equal(rows.size,2);
+});
+
+test('a 24h30m old DM cannot enter the outbound queue even with a matching rule',async()=>{
+  const f=fixture({automation:{type:'dm_reply',keywords:['link']}});
+  const body={object:'instagram',entry:[{id:'business',messaging:[{sender:{id:'u'},recipient:{id:'business'},
+    timestamp:Date.now()-88200000,message:{mid:'late',text:'link'}}]}]};
+  const route=f.load('@/lib/automation/processWebhook').processWebhookPayload;
+  assert.equal(await route(body),0);
+  body.entry[0].messaging[0].timestamp=Date.now()-5000;
+  body.entry[0].messaging[0].message.mid='recent';
+  assert.equal(await route(body),1);
+});
+
+test('worker does not start a job after the caller budget is exhausted',async()=>{
+  let calls=0;
+  const load=sourceLoader({'@/lib/automation/queue':{claimDueJobs:async()=>{calls++;return []}},
+    '@/lib/automation/processJob':{},'@/lib/logger':{createLogger:()=>({})}});
+  await load('@/lib/automation/engine').processDueJobs(5,Date.now()-1000);
+  assert.equal(calls,0);
+});
+
+test('auth switch removes prior query data even without a full page navigation',async()=>{
+  const real=require('@tanstack/react-query');
+  let change,client;
+  const calls=[];
+  const auth={getSession:async()=>({data:{session:{user:{id:'A'}}}}),onAuthStateChange:fn=>{
+    change=fn;return {data:{subscription:{unsubscribe(){}}}};
+  }};
+  const stubs={'@tanstack/react-query':{...real,QueryClient:class extends real.QueryClient{constructor(opts){super(opts);client=this}}},
+    'react':{useEffect:fn=>fn()},'react/jsx-runtime':require('react/jsx-runtime'),'./ThemeProvider':{},
+    '@/lib/supabase':{createBrowserClient:()=>({auth})},'@/lib/store':{useAccountStore:{getState:()=>({setActiveAccount(){}})},
+    useAuthStore:()=>({setAuth:u=>calls.push(u.id),clearAuth(){}})}};
+  const text=fs.readFileSync(path.join(__dirname,'../src/components/providers/Providers.tsx'),'utf8');
+  const compiled=ts.transpileModule(text+'\nAuthListener();',{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(compiled,{exports:{},require:k=>stubs[k]});
+  await new Promise(r=>setImmediate(r));
+  change('SIGNED_IN',{user:{id:'A'}});
+  client.setQueryData(['setup-status'],{private:'A'});
+  change('TOKEN_REFRESHED',{user:{id:'A'}});
+  assert.ok(client.getQueryData(['setup-status']));
+  change('SIGNED_IN',{user:{id:'B'}});
+  assert.equal(client.getQueryData(['setup-status']),undefined);
+});
+
+test('follow-up transport checkpoints a confirmed button or answer only on acceptance',async()=>{
+  for(const prompt of [true,false]) for(const accepted of [false,true]){
+    const calls=[];
+    const load=sourceLoader({'@/lib/supabase/service':{createServiceClient:()=>({
+      rpc:async(name,args)=>{calls.push({name,args});return {data:name==='reserve_delivery'?{ticket:'ticket'}:true}}
+    })}},{fetch:async()=>new Response(JSON.stringify(accepted?{message_id:'sent'}:{}),{status:accepted?200:500})});
+    const guard=load('@/lib/instagram/delivery');
+    const run=()=>guard.withDeliveryLease({id:'job',locked_at:'lease',job_type:'follow_up',payload:{instagramAccountId:'account',igAccountIgsid:'creator'}},
+      ()=>guard.sendSessionStep(prompt,()=>guard.guardedMessage('creator','test','https://example.invalid',JSON.stringify({recipient:{id:'reader'},message:{text:'one'}}))));
+    if(accepted) {
+      await run();
+      assert.equal(calls[1].name,'finish_session_delivery');
+      assert.equal(calls[1].args.p_prompt,prompt);
+      assert.equal(calls[1].args.p_ticket,'ticket');
+    } else {
+      await assert.rejects(run());
+      assert.equal(calls[1].name,'finish_delivery');
+      assert.equal(calls[1].args.p_accepted,false);
+    }
+  }
+});
+
+test('unreadable subscription response or outage does not report success',async()=>{
+  for (const mode of ['invalid','offline']){
+    const api=sourceLoader({'@/lib/logger':{createLogger:()=>({warn(){}})},'@/lib/debugLog':{debugLog(){}}},
+      {URLSearchParams,fetch:async()=>{if(mode==='offline')throw Error('private');return new Response('<html>gateway error</html>')}})('@/lib/instagram/api');
+    assert.equal((await api.getSubscribedFields('creator','dummy')).ok,false);
+    assert.equal((await api.subscribeToWebhookFields('creator','dummy')).ok,false);
+  }
+});

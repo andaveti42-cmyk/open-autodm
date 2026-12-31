@@ -18,6 +18,11 @@ import { guardedMessage } from '@/lib/instagram/delivery';
 
 const logger = createLogger('instagram');
 
+export function graphRead(token:string): RequestInit {
+  return {headers:{Authorization:'Bearer '+token}, signal:AbortSignal.timeout(7000),
+    redirect:'error',cache:'no-store'};
+}
+
 export const META_API_VERSION = 'v23.0';
 const META_GRAPH_BASE = `https://graph.instagram.com/${META_API_VERSION}`;
 
@@ -205,7 +210,7 @@ export async function getAudienceProfile(
 ): Promise<AudienceProfile | null> {
   try {
     const res = await fetch(
-      `${META_GRAPH_BASE}/${audienceIgsid}?fields=username,is_user_follow_business&access_token=${accessToken}`
+      `${META_GRAPH_BASE}/${audienceIgsid}?fields=username,is_user_follow_business`, graphRead(accessToken)
     );
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as MetaErrorResponse;
@@ -250,39 +255,33 @@ export async function checkUserFollowsBusiness(
  */
 export const WEBHOOK_SUBSCRIBED_FIELDS = 'comments,messages,messaging_postbacks,message_reactions,message_edit';
 
-export async function subscribeToWebhookFields(igUserId: string, accessToken: string): Promise<{ ok: boolean; body: string }> {
-  const params = new URLSearchParams({ subscribed_fields: WEBHOOK_SUBSCRIBED_FIELDS, access_token: accessToken });
-  const res = await fetch(`https://graph.instagram.com/${META_API_VERSION}/${igUserId}/subscribed_apps`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  });
-  const body = await res.text();
-  if (!res.ok) {
-    logger.warn({ igUserId, status: res.status, body }, 'Webhook field subscription failed');
-  } else {
-    debugLog('oauth', 'info', 'webhook_subscribe', 'ok', `Webhook fields subscribed for ${igUserId}`, {
-      fields: WEBHOOK_SUBSCRIBED_FIELDS,
+export async function subscribeToWebhookFields(igUserId:string, accessToken:string):Promise<{ok:boolean}> {
+  try {
+    const params=new URLSearchParams({subscribed_fields:WEBHOOK_SUBSCRIBED_FIELDS,access_token:accessToken});
+    const res=await fetch(META_GRAPH_BASE+'/'+igUserId+'/subscribed_apps',{
+      method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000),
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params.toString()
     });
-  }
-  return { ok: res.ok, body };
+    if (!res.ok) {
+      logger.warn({status:res.status},'Webhook field subscription failed');
+      return {ok:false};
+    }
+    const result=await res.json();
+    return {ok:result===true || (result?.success===true && !result.error)};
+  } catch { return {ok:false}; }
 }
 
-export async function getSubscribedFields(igUserId: string, accessToken: string): Promise<{ ok: boolean; fields: string[]; raw: string }> {
-  const res = await fetch(`https://graph.instagram.com/${META_API_VERSION}/${igUserId}/subscribed_apps?access_token=${accessToken}`);
-  const raw = await res.text();
-  if (!res.ok) return { ok: false, fields: [], raw };
-  type SubscribedAppsResponse = { data?: Array<{ subscribed_fields?: string[] }>; subscribed_fields?: string[] };
-  let parsed: SubscribedAppsResponse = {};
+export async function getSubscribedFields(igUserId:string,accessToken:string):Promise<{ok:boolean;fields:string[]}> {
+  const unavailable={ok:false,fields:[]};
   try {
-    parsed = JSON.parse(raw) as SubscribedAppsResponse;
-  } catch {
-    /* ignore */
-  }
-  // Never attribute a different app's subscriptions to this connection.
-  if (Array.isArray(parsed.data) && parsed.data.length > 1) {
-    return {ok:false,fields:[],raw:'Multiple subscribed apps returned. Verify fields in Meta App Dashboard.'};
-  }
-  const fields = parsed.data?.[0]?.subscribed_fields ?? parsed.subscribed_fields ?? [];
-  return { ok: true, fields, raw };
+    const res=await fetch(META_GRAPH_BASE+'/'+igUserId+'/subscribed_apps',graphRead(accessToken));
+    if(!res.ok) return unavailable;
+    const parsed=JSON.parse(await res.text());
+    if(!parsed || parsed.error) return unavailable;
+    if(parsed.data!==undefined && (!Array.isArray(parsed.data) || parsed.data.length>1)) return unavailable;
+    if(parsed.data?.length===0) return {ok:true,fields:[]};
+    const fields=parsed.data?.[0]?.subscribed_fields ?? parsed.subscribed_fields;
+    if(!Array.isArray(fields) || !fields.every(f=>typeof f==='string')) return unavailable;
+    return {ok:true,fields};
+  } catch { return unavailable; }
 }

@@ -29,9 +29,9 @@ export interface DrainResult {
   failed: number;
 }
 
-export async function processDueJobs(limit: number): Promise<DrainResult> {
+export async function processDueJobs(limit: number, claimUntil = Infinity): Promise<DrainResult> {
   const result: DrainResult = { claimed: 0, done: 0, rescheduled: 0, failed: 0 };
-  const deadline = Date.now() + 40_000;
+  const deadline = Math.min(claimUntil, Date.now() + 40_000);
 
   // Only lease work we can start within this invocation.
   while (result.claimed < limit && Date.now() < deadline) {

@@ -45,7 +45,7 @@ export function useRefreshInstagramToken() {
 export function useResubscribeWebhook() {
   return useMutation({
     mutationFn: (accountId: string) =>
-      apiClient<{ success: boolean; subscribedFields: string; meta: string }>
+      apiClient<{ success: boolean; subscribedFields: string }>
         (`/instagram/resubscribe/${accountId}`, { method: 'POST' }),
   });
 }
@@ -53,7 +53,7 @@ export function useResubscribeWebhook() {
 export function useCheckSubscription() {
   return useMutation({
     mutationFn: (accountId: string) =>
-      apiClient<{ subscribedFields: string[]; hasComments: boolean; hasMessages: boolean; raw: string }>
+      apiClient<{ subscribedFields: string[]; hasComments: boolean; hasMessages: boolean }>
         (`/instagram/subscription-status/${accountId}`),
   });
 }

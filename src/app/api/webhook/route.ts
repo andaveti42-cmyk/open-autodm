@@ -48,6 +48,7 @@ export async function GET(request: Request): Promise<Response> {
 
 // ── POST /api/webhook - live events ─────────────────────────────────────────
 export async function POST(request: Request): Promise<Response> {
+  const claimUntil = Date.now() + 26000;
   const signature = request.headers.get('x-hub-signature-256');
   const rawBody = Buffer.from(await request.arrayBuffer());
 
@@ -114,7 +115,7 @@ export async function POST(request: Request): Promise<Response> {
       if (inbox.failed) faults.push('webhook routing');
     } catch { faults.push('webhook claim'); }
     try {
-      const jobs = await processDueJobs(5);
+      const jobs = await processDueJobs(5,claimUntil);
       if (jobs.interrupted) faults.push('queue transition');
       if (jobs.failed) faults.push('delivery job failed');
     } catch { faults.push('queue claim'); }

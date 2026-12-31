@@ -35,8 +35,8 @@ function priority(a: { post_id?: string | null; keywords?: string[] | null }) {
 
 const logger = createLogger('webhook');
 
-/** Max event age accepted for processing: 24h window + 1h queue buffer. */
-const MAX_EVENT_AGE_MS = 25 * 60 * 60 * 1000;
+/** Max event age accepted for processing: 24h delivery window. */
+const MAX_EVENT_AGE_MS = 24 * 60 * 60 * 1000;
 
 function isMention(msg: MetaWebhookMessaging): boolean {
   const items = msg.message?.attachments;
@@ -292,7 +292,7 @@ async function processDmEvent(
     hasPostback: !!messaging.postback,
   });
 
-  if (!Number.isFinite(eventAgeMs) || eventAgeMs < -60000 || eventAgeMs > MAX_EVENT_AGE_MS) {
+  if (!Number.isFinite(eventAgeMs) || eventAgeMs < -60000 || eventAgeMs >= MAX_EVENT_AGE_MS) {
     debugLog('webhook', 'warn', 'window_check', 'skipped', `DM event ${Math.round(eventAgeMs / 3600000)}h old - beyond window`, {});
     return 0;
   }

@@ -1,5 +1,5 @@
 import { isCommentLink, commentFlowError } from '@/lib/automation/commentLink';
-import { committedSteps, continuations, DeliveryStop, DeliveryWait, replyAfterDm } from '@/lib/instagram/delivery';
+import { sendSessionStep, committedSteps, continuations, DeliveryStop, DeliveryWait, replyAfterDm } from '@/lib/instagram/delivery';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServiceClient } from '@/lib/supabase/service';
 import { createLogger } from '@/lib/logger';
@@ -557,19 +557,21 @@ export async function processFollowUpDmJob(payload: AutoDmJobPayload): Promise<v
 
     if (follows === false) {
       const confirmPayload = `SESSION_${payload.sessionId}_STEP_2`;
-      await sendAskToFollowDm(payload.igAccountIgsid, payload.triggerUserId, accessToken, {
+      const committed = await sendSessionStep(true, () => sendAskToFollowDm(payload.igAccountIgsid, payload.triggerUserId, accessToken, {
         message: automation.ask_to_follow_message,
         creatorUsername: igAccount.username ?? '',
         visitProfileButtonTitle: automation.ask_to_follow_visit_profile_button,
         confirmButtonTitle: automation.ask_to_follow_confirm_button,
         confirmPayload,
-      });
+      }));
 
-      const { data: advanced, error: advanceError } = await db
-        .from('automation_sessions')
-        .update({ current_step: 2, last_activity_at: new Date().toISOString() })
-        .eq('id', payload.sessionId).select('id').single();
-      if (!advanced || advanceError) throw new DeliveryUnconfirmed('Could not confirm session step');
+      if (!committed) {
+        const { data: advanced, error: advanceError } = await db
+          .from('automation_sessions')
+          .update({ current_step: 2, last_activity_at: new Date().toISOString() })
+          .eq('id', payload.sessionId).select('id').single();
+        if (!advanced || advanceError) throw new DeliveryUnconfirmed('Could not confirm session step');
+      }
 
       debugLog('worker', 'info', 'ask_to_follow_dm', 'ok', 'Not a follower - ask-to-follow card sent, session at step 2', {
         sessionId: payload.sessionId,
@@ -629,14 +631,16 @@ export async function processFollowUpDmJob(payload: AutoDmJobPayload): Promise<v
   let lastMessageText = '';
   for (const [idx, response] of responses.entries()) {
     if (idx < (session.response_cursor ?? 0)) continue;
-    await sendOneResponse(payload.igAccountIgsid, { id: payload.triggerUserId },
-      payload.triggerUserId, response, payload.triggerUsername, accessToken);
+    const committed = await sendSessionStep(false, () => sendOneResponse(payload.igAccountIgsid, { id: payload.triggerUserId },
+      payload.triggerUserId, response, payload.triggerUsername, accessToken));
     lastMessageText = response.cardTitle ?? response.content ?? 'Message';
-    const { error: checkpointError, data: saved } = await db.from('automation_sessions')
-      .update({ response_cursor: idx + 1, completed: idx + 1 === responses.length,
-        last_activity_at: new Date().toISOString() })
-      .eq('id', payload.sessionId).eq('current_step', expectedStep).select('id').single();
-    if (checkpointError || !saved) throw new DeliveryUnconfirmed('Sent response but failed to save progress');
+    if (!committed) {
+      const { error: checkpointError, data: saved } = await db.from('automation_sessions')
+        .update({ response_cursor: idx + 1, completed: idx + 1 === responses.length,
+          last_activity_at: new Date().toISOString() })
+        .eq('id', payload.sessionId).eq('current_step', expectedStep).select('id').single();
+      if (checkpointError || !saved) throw new DeliveryUnconfirmed('Sent response but failed to save progress');
+    }
 
     logger.info({
       sessionStep: expectedStep,

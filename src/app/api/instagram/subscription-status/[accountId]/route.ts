@@ -42,13 +42,12 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
   const result = await getSubscribedFields(account.instagram_user_id as string, accessToken);
   if (!result.ok) {
-    return Response.json({ error: 'meta_api_error', message: result.raw.slice(0, 300) }, { status: 502 });
+    return Response.json({ error: 'meta_api_error', message: 'Instagram subscription check failed.' }, { status: 502 });
   }
 
   return Response.json({
     subscribedFields: result.fields,
     hasComments: result.fields.includes('comments'),
     hasMessages: result.fields.includes('messages'),
-    raw: result.raw,
   });
 }
