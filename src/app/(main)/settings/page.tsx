@@ -24,7 +24,7 @@ function SettingsContent() {
     const searchParams = useSearchParams();
     const queryClient = useQueryClient();
     const { data: accounts, isLoading } = useInstagramAccounts();
-    const { data: setup } = useSetupStatus();
+    const { data: setup, isError: setupError } = useSetupStatus();
 
     const refreshMutation = useRefreshInstagramToken();
     const resubscribeMutation = useResubscribeWebhook();
@@ -185,7 +185,9 @@ function SettingsContent() {
                 <div className="min-w-0">
                     <h2 className="text-[14px] font-heading font-semibold text-foreground">Meta app</h2>
                     <p className="text-[13px] text-muted-foreground mt-0.5 truncate">
-                        {setup?.configured
+                        {setupError ? "Connection status unavailable. Refresh to check again."
+                            : !setup ? "Checking Meta configuration…"
+                            : setup.configured
                             ? <>Configured - app <code className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded">{setup.metaAppId}</code></>
                             : "Not configured - the engine is offline until setup is complete."}
                     </p>
@@ -194,13 +196,13 @@ function SettingsContent() {
                     href="/setup"
                     className={cn(
                         "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-                        setup?.configured
+                        setupError || setup?.configured !== false
                             ? "border border-border hover:bg-muted text-foreground"
                             : "bg-foreground text-background font-semibold hover:opacity-90"
                     )}
                 >
                     <Wrench className="w-3.5 h-3.5" />
-                    {setup?.configured ? "Setup Wizard" : "Complete setup"}
+                    {!setupError && setup?.configured === false ? "Complete setup" : "Setup Wizard"}
                 </Link>
             </section>
 
